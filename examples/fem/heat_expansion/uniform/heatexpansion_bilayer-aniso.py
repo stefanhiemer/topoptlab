@@ -192,7 +192,7 @@ def fem_heat_expansion(nelx, nely, nelz=None,
             if ndim == 2 and nE_ndof != 1:
                 fixed = np.array([0,1,3])
             elif ndim == 3 and nE_ndof != 1:
-                fixed = np.array([0,1,2,4,5,7,8])
+                fixed = np.array([0,1,2,4,5,8])
             elif nE_ndof == 1:
                 fixed = np.array([0])
             free = np.setdiff1d(np.arange(KE.shape[-1]), fixed)

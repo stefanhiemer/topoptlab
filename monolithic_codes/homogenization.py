@@ -7,7 +7,7 @@ def homogenization(lx, ly, lambda_, mu, phi, x,
     # Deduce discretization
     nely, nelx = x.shape
     print(f'{nelx}x{nely} elements')
-    x = x.flatten()
+    x = x.flatten(order='F')
     # Stiffness matrix consists of two parts, one belonging to lambda and one belonging to mu. Same goes for load vector
     dx = lx / nelx
     dy = ly / nely

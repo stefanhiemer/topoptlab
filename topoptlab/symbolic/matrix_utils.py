@@ -21,7 +21,7 @@ from topoptlab.symbolic.scalar_utils import integrate_expression
 
 def generate_constMatrix(ncol: int, nrow: int, name: str,
                          symmetric: bool = False,
-                         return_symbols: bool = False, 
+                         return_symbols: bool = False,
                          assumptions: dict = {},
                          ) -> tuple[MatrixFunction, list]:
     """
@@ -268,7 +268,8 @@ def to_column(M: MatrixFunction, order: str = "C") -> MatrixFunction:
         v = [[M[floor(i/n),i%m]] for i in range(m*n)]
     return MatrixFunction(v)
 
-def flatten(M: MatrixFunction, order: str = "C") -> VectorFunction:
+def flatten(M: MatrixFunction,
+            order: str = "C") -> VectorFunction:
     """
     Flatten MatrixFunction of shape (m,n) to VectorFunction (m*n) either in 
     'C' or 'F' order analogously to numpy flatten().
@@ -310,12 +311,12 @@ def _operation_on_entry(args: tuple) -> tuple:
     expr, operation, func_args = args
     return operation(expr, **func_args)
 
-def _apply_elementwise(M: VectorFunction | MatrixFunction, 
+def _apply_elementwise(M: VectorFunction | MatrixFunction,
                       func : Callable,
                       func_args : dict,
                       dscr : str,
                       return_symfemfunc : bool = True,
-                      parallel: None | bool = None, 
+                      parallel: None | bool = None,
                       parallel_threshold : int = 16,
                       symmetry : None | bool = None
                       ) -> MatrixFunction | list:
@@ -417,7 +418,7 @@ def _apply_elementwise(M: VectorFunction | MatrixFunction,
     else:
         return M_new 
 
-def _factor_expr(expression : Expr, 
+def _factor_expr(expression : Expr,
                  variables : list) -> Expr:
     """
     Factorize sympy expression. Extract the factor containing not the listed 
@@ -499,7 +500,7 @@ def factor_matrix(M : VectorFunction | MatrixFunction,
     if ismatrixfunc:
         M = flatten(to_column(M=M,order="C"))
     #
-    split = _apply_elementwise(M=M, 
+    split = _apply_elementwise(M=M,
                                func = _factor_expr,
                                dscr = "Factoring out MatrixFunction",
                                return_symfemfunc=False,
@@ -587,9 +588,9 @@ def _simplify_expr(expression: ScalarFunction) -> ScalarFunction:
         raise TypeError("Wrong type for simplification: ",
                         type(expression))
 
-def simplify_matrix(M: VectorFunction | MatrixFunction, 
-                    parallel: None | bool = None, 
-                    eliminate_piecewise: bool = False, 
+def simplify_matrix(M: VectorFunction | MatrixFunction,
+                    parallel: None | bool = None,
+                    eliminate_piecewise: bool = False,
                     symmetry : bool = False
                     ) -> VectorFunction | MatrixFunction:
     """
@@ -640,7 +641,7 @@ def simplify_matrix(M: VectorFunction | MatrixFunction,
     # assemble simplified matrix
     return M_new
 
-def _integrate_entry(f : ScalarFunction, 
+def _integrate_entry(f : ScalarFunction,
                      domain: Reference,
                      variables: AxisVariablesNotSingle,
                      dummy_vars: AxisVariablesNotSingle,
@@ -680,11 +681,11 @@ def _integrate_entry(f : ScalarFunction,
                                                backend_kws=backend_kws))
     
 
-def integrate(M: VectorFunction | MatrixFunction, 
+def integrate(M: VectorFunction | MatrixFunction,
               domain: Reference,
               variables: AxisVariablesNotSingle,
-              dummy_vars: AxisVariablesNotSingle, 
-              parallel: None | bool = None, 
+              dummy_vars: AxisVariablesNotSingle,
+              parallel: None | bool = None,
               symmetry : None | bool = None,
               backend: str = "sympy",
               backend_kws: None | dict = None)-> MatrixFunction:
@@ -1250,7 +1251,7 @@ def mul(M: MatrixFunction,
     elif isinstance(s, float): 
         return M.__mul__(Float(s))
 
-def from_voigt(M_v: MatrixFunction, 
+def from_voigt(M_v: MatrixFunction,
                eng_conv: bool = False) -> MatrixFunction:
     """
     Convert MatrixFunction M_v of shape (d*(d+1)/2,1) from Voigt notation to 
@@ -1297,7 +1298,7 @@ def from_voigt(M_v: MatrixFunction,
                 M[j][i] = M[j][i]/2
     return MatrixFunction(M)
 
-def to_voigt(M: MatrixFunction, 
+def to_voigt(M: MatrixFunction,
              eng_conv: bool = False) -> MatrixFunction:
     """
     Convert MatrixFunction M of shape (d,d) to Voigt notation resulting in 
@@ -1338,7 +1339,7 @@ def to_voigt(M: MatrixFunction,
             M_v[i][0]=2*M_v[i][0]
     return MatrixFunction(M_v)
 
-def is_voigt(M: MatrixFunction, 
+def is_voigt(M: MatrixFunction,
              ndim: int) -> bool:
     """
     Check if MatrixFunction M is notated in Voigt notation. Applies only to 

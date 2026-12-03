@@ -345,7 +345,7 @@ def main(nelx, nely, volfrac, penal, rmin, ft,
             if ndim == 2 and n_ndof != 1:
                 fixed = np.array([0,1,3])
             elif ndim == 3 and n_ndof != 1:
-                fixed = np.array([0,1,2,4,5,7,8])
+                fixed = np.array([0,1,2,4,5,8])
             elif n_ndof == 1:
                 fixed = np.array([0])
             free = np.setdiff1d(np.arange(KE.shape[-1]), fixed)

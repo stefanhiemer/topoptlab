@@ -214,7 +214,7 @@ def var_squarederror(u: np.ndarray,
     rhs_adj[mask,0] = (-2)*(u[mask,i]-u0) / u0.shape[0]
     return obj, rhs_adj , False
 
-def _inverse_homogenization(u: np.ndarray,
+def _inverse_homogenization_flux(u: np.ndarray,
                             u0: np.ndarray,
                             edofMat: np.ndarray,
                             i: int,
@@ -228,8 +228,11 @@ def _inverse_homogenization(u: np.ndarray,
                             obj,
                             **kwargs: Any) -> tuple[float,np.ndarray,bool]:
     """
-    Update objective and gradient for stiffness maximization / compliance
-    minimization. 
+    Update objective and gradient for inverse homogenization of a
+    flux-gradient tensor (elastic stiffness, thermal/electrical conductivity,
+    diffusivity, permittivity). Valid only if the governing equation is purely
+    div(A grad u) = 0; reaction, convection or coupling terms (thermal
+    expansion, piezoelectricity) need other formulas.
 
     Parameters
     ----------
@@ -276,7 +279,7 @@ def _inverse_homogenization(u: np.ndarray,
     dobj = np.zeros(xPhys.shape[0])
     for j in range(i,u.shape[-1]):
         # calculate elemental compliance deviation
-        delta_ce = (np.dot(du[edofMat,i], KE) * du[edofMat,i]).sum(1)
+        delta_ce = (np.dot(du[:,:,i], KE) * du[:,:,j]).sum(1)
         deltac = ((Amin+xPhys**penal*(Amax-Amin))*delta_ce).sum()
         results["CH"][i,j] = deltac / cellVolume
         #results["CH"][i,j] = np.einsum('nj,nij,ni->n', du[:,:,i], Kes, du[:,:,j]).sum()
@@ -287,24 +290,29 @@ def _inverse_homogenization(u: np.ndarray,
     obj = results["CH"][i,:].sum()
     return obj, dobj, True
 
-def inverse_homogenization_control(u, u0, edofMat, i, KE,
+def inverse_homogenization_flux_control(u, u0, edofMat, i, KE,
                                    cellVolume, CH0, xPhys,
                                    matinterpol: Callable, #matinterpol_dx : Callable,
                                    matinterpol_kw: dict,
                                    results, obj,
                                    **kwargs):
+    """
+    Same as _inverse_homogenization_flux, but the objective is the squared
+    deviation of the homogenized flux-gradient tensor from a target CH0.
+    Valid only if the governing equation is purely div(A grad u) = 0.
+    """
     #
     warn("Untested and probably not correct.")
     #
     if "CH" not in results.keys():
-        results["CH"] = np.zeros(CH0)
+        results["CH"] = np.zeros(CH0.shape)
     # calculate effective elastic tensor
     du = u0[None,:] - u[edofMat]
     # # Homogenized elasticity tensor
     dobj = np.zeros(xPhys.shape[0])
     for j in range(i,CH0.shape[-1]):
         # calculate elemental compliance deviation
-        delta_ce = (np.dot(du[edofMat,i], KE) * du[edofMat,i]).sum(1)
+        delta_ce = (np.dot(du[:,:,i], KE) * du[:,:,j]).sum(1)
         deltac = (matinterpol(xPhys,**matinterpol_kw)[:,0]*delta_ce).sum()
         results["CH"][i,j] = deltac / cellVolume
         #results["CH"][i,j] = np.einsum('nj,nij,ni->n', du[:,:,i], Kes, du[:,:,j]).sum()
