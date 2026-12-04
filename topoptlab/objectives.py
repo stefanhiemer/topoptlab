@@ -214,116 +214,210 @@ def var_squarederror(u: np.ndarray,
     rhs_adj[mask,0] = (-2)*(u[mask,i]-u0) / u0.shape[0]
     return obj, rhs_adj , False
 
-def _inverse_homogenization_flux(u: np.ndarray,
-                            u0: np.ndarray,
-                            edofMat: np.ndarray,
-                            i: int,
-                            j: int,
-                            KE: np.ndarray,
-                            cellVolume: float,
-                            xPhys: np.ndarray,
-                            Amax, Amin, 
-                            penal,
-                            results, 
-                            obj,
-                            **kwargs: Any) -> tuple[float,np.ndarray,bool]:
+def _homogenized_tensor_flux(u: np.ndarray,
+                             u0: np.ndarray,
+                             edofMat: np.ndarray,
+                             KE: np.ndarray,
+                             A: np.ndarray,
+                             cellVolume: float,
+                             mask: np.ndarray,
+                             ) -> tuple[np.ndarray,np.ndarray]:
     """
-    Update objective and gradient for inverse homogenization of a
-    flux-gradient tensor (elastic stiffness, thermal/electrical conductivity,
-    diffusivity, permittivity). Valid only if the governing equation is purely
-    div(A grad u) = 0; reaction, convection or coupling terms (thermal
-    expansion, piezoelectricity) need other formulas.
+    Compute the homogenized flux-gradient tensor (elastic stiffness,
+    thermal/electrical conductivity, diffusivity, permittivity) of a periodic
+    unit cell and the element-wise quantities needed for its sensitivities.
+
+    For load cases i and j (unit strains / unit gradients in Voigt notation)
+    the entries of the homogenized tensor are the (mutual) energies of the
+    imposed field u0 minus the periodic fluctuation u, averaged over the
+    unit cell:
+
+        CH[i,j] = 1/cellVolume * sum_e A_e * (u0[:,i] - u_e[:,i])^T KE
+                                            (u0[:,j] - u_e[:,j])
+
+    with u_e = u[edofMat[e]] the periodic solution on element e and A_e the
+    interpolated material property of element e. To evaluate this for all
+    needed (i,j) at once, it is split into difference of fields
+
+        du_e[:,i] = u0[:,i] - u_e[:,i]
+
+    nodal forces/fluxes due to du_e
+
+        df_e[:,j] = KE du_e[:,j]            
+    
+    and the element energies (unscaled)
+
+        M_e[i,j]  = du_e[:,i]^T df_e[:,j]   
+
+    so that
+
+        CH[i,j] = 1/cellVolume * sum_e A_e M_e[i,j] .
+
+    Since u minimizes the energy of the unit cell, the derivative of u with
+    respect to the design drops out (self-adjoint) and the sensitivity is
+
+        dCH[i,j]/dx_e = 1/cellVolume * dA_e/dx_e * M_e[i,j]
+
+    and for any function g(CH)
+
+        dg/dx_e = 1/cellVolume * dA_e/dx_e * sum_ij dg/dCH[i,j] M_e[i,j].
 
     Parameters
     ----------
-    xPhys : np.ndarray
-        SIMP densities of shape (nel).
-    u : np.ndarray
-        state variable (displacement, temperature) of shape (ndof).
-    KE : np.ndarray
-        element stiffness matrix of shape (nedof).
-    edofMat : np.ndarray shape (nel,nedof)
-        element degree of freedom matrix
-    i : int
-        index of the problem. i-th problem is used to compute the objective
-        function.
-    j : int
-        index of the problem. i-th problem is used to compute the objective
-        function.
-    matinterpol : callable 
+    u : np.ndarray, shape (ndof, n_u)
+        periodic solutions of the load cases. Either all n_lc load cases are
+        given or only the ones needed by mask (in ascending order).
+    u0 : np.ndarray, shape (nedof, n_u)
+        imposed element field of the same load cases as in u.
+    edofMat : np.ndarray, shape (nel, nedof)
+        element degree of freedom matrix (periodic).
+    KE : np.ndarray, shape (nedof, nedof)
+        element stiffness/conductivity matrix of the unscaled material.
+    A : np.ndarray, shape (nel)
+        interpolated material property of each element, e. g.
+        matinterpol(xPhys)[:,0].
+    cellVolume : float
+        volume (area in 2D) of the unit cell.
+    mask : np.ndarray of bool, shape (n_lc, n_lc)
+        entries of CH that are needed. Must be symmetric.
+
+    Returns
+    -------
+    CH : np.ndarray, shape (n_lc, n_lc)
+        homogenized tensor. Entries not in mask are NaN.
+    M : np.ndarray, shape (nel, n_lc, n_lc)
+        element matrices du_e^T KE du_e. Entries not in mask are zero.
+
+    """
+    lc = np.flatnonzero(mask.any(axis=0))
+    # map from load case index to column of u
+    if u.shape[-1] == mask.shape[0]:
+        cols = lc
+    elif u.shape[-1] == lc.shape[0]:
+        cols = np.arange(lc.shape[0])
+    else:
+        raise ValueError(f"u has {u.shape[-1]} load cases, but mask needs "
+                         f"either all {mask.shape[0]} or exactly {lc.shape[0]}.")
+    # difference between imposed and periodic field of needed load cases
+    du = u0[None,:,cols] - u[edofMat][:,:,cols]
+    df = KE @ du
+    # element matrices for the needed (upper triangular) entries
+    i,j = np.nonzero(np.triu(mask))
+    # columns of du/df belonging to load cases i and j
+    k,l = np.searchsorted(lc,i), np.searchsorted(lc,j)
+    M = np.zeros((edofMat.shape[0], mask.shape[0], mask.shape[0]))
+    M[:,i,j] = (du[:,:,k]*df[:,:,l]).sum(axis=1)
+    M[:,j,i] = M[:,i,j]
+    # homogenized tensor
+    CH = np.full((mask.shape[0],mask.shape[0]), np.nan)
+    CH[mask] = (A[:,None]*M[:,mask]).sum(axis=0) / cellVolume
+    return CH, M
+
+def inverse_homogenization_flux_control(u: np.ndarray,
+                                        u0: np.ndarray,
+                                        edofMat: np.ndarray,
+                                        KE: np.ndarray,
+                                        cellVolume: float,
+                                        xPhys: np.ndarray,
+                                        matinterpol: Callable,
+                                        matinterpol_dx: Callable,
+                                        matinterpol_kw: dict,
+                                        CH0: np.ndarray,
+                                        results: dict,
+                                        obj: float,
+                                        weights: None | np.ndarray = None,
+                                        **kwargs: Any
+                                        ) -> tuple[float,np.ndarray,None]:
+    """
+    Objective and sensitivities for matching the homogenized flux-gradient
+    tensor CH (elastic stiffness, thermal/electrical conductivity,
+    diffusivity, permittivity) of a periodic unit cell to a target CH0 via
+    the weighted squared error
+
+        g = sum_ij weights[i,j] * (CH[i,j] - CH0[i,j])**2
+
+    where the sum runs over all entries of CH0 that are not NaN, so NaN
+    marks entries one does not care about. As CH is symmetric, an
+    off-diagonal entry given only once in CH0 is mirrored. The sensitivity
+    follows from
+
+        dg/dCH[i,j] = 2 * weights[i,j] * (CH[i,j] - CH0[i,j])
+
+    and the chain rule in _homogenized_tensor_flux. All load cases are
+    treated in a single call, so the sensitivities are returned element-wise
+    and the self-adjoint flag is None.
+
+    Valid only if the governing equation is purely div(A grad u) = 0;
+    reaction, convection or coupling terms (thermal expansion,
+    piezoelectricity) need other formulas.
+
+    Parameters
+    ----------
+    u : np.ndarray, shape (ndof, n_lc)
+        periodic solutions of all load cases.
+    u0 : np.ndarray, shape (nedof, n_lc)
+        imposed element field of all load cases.
+    edofMat : np.ndarray, shape (nel, nedof)
+        element degree of freedom matrix (periodic).
+    KE : np.ndarray, shape (nedof, nedof)
+        element stiffness/conductivity matrix of the unscaled material.
+    cellVolume : float
+        volume (area in 2D) of the unit cell.
+    xPhys : np.ndarray, shape (nel, n_mat)
+        physical densities.
+    matinterpol : callable
         callable for material interpolation. Default is SIMP (simp).
-    matinterpol_kw : callable 
+    matinterpol_dx : callable
+        derivative of matinterpol with respect to xPhys. Default is SIMP
+        (simp_dx).
+    matinterpol_kw : dict
         dictionary containing the arguments for the material interpolation.
+    CH0 : np.ndarray, shape (n_lc, n_lc)
+        target tensor. NaN entries are ignored.
+    results : dict
+        CH is stored in results["CH"].
     obj : float
         objective function.
+    weights : None or np.ndarray, shape (n_lc, n_lc)
+        weights of the squared errors. If None, all weights are 1.
 
     Returns
     -------
     obj : float
         updated objective function.
-    rhs_adj : np.ndarray
-        right hand side of the adjoint problem. if problem is self adjoint,
-        this is already the solution to the self-adjoint problem.
-    selfadjoint : bool, True
-        obj. is selfadjoint, so no adjoint problem has to be solved
+    dobj : np.ndarray, shape (nel)
+        sensitivities of the objective with respect to xPhys.
+    selfadjoint : None
+        sensitivities are returned directly, no adjoint problem.
 
     """
     #
-    warn("Untested and probably not correct.")
-    #
-    if "CH" not in results.keys():
-        results["CH"] = np.zeros((u.shape[-1],u.shape[-1]))
-    # calculate effective elastic tensor
-    du = u0[None,:] - u[edofMat]
-    # # Homogenized elasticity tensor
-    dobj = np.zeros(xPhys.shape[0])
-    for j in range(i,u.shape[-1]):
-        # calculate elemental compliance deviation
-        delta_ce = (np.dot(du[:,:,i], KE) * du[:,:,j]).sum(1)
-        deltac = ((Amin+xPhys**penal*(Amax-Amin))*delta_ce).sum()
-        results["CH"][i,j] = deltac / cellVolume
-        #results["CH"][i,j] = np.einsum('nj,nij,ni->n', du[:,:,i], Kes, du[:,:,j]).sum()
-        dobj += (-1) * penal*xPhys**(penal-1)*(Amax-Amin)*delta_ce
-    # fill off-diagonal
-    results["CH"][i:,i] = results["CH"][i,i:]
-    #
-    obj = results["CH"][i,:].sum()
-    return obj, dobj, True
-
-def inverse_homogenization_flux_control(u, u0, edofMat, i, KE,
-                                   cellVolume, CH0, xPhys,
-                                   matinterpol: Callable, #matinterpol_dx : Callable,
-                                   matinterpol_kw: dict,
-                                   results, obj,
-                                   **kwargs):
-    """
-    Same as _inverse_homogenization_flux, but the objective is the squared
-    deviation of the homogenized flux-gradient tensor from a target CH0.
-    Valid only if the governing equation is purely div(A grad u) = 0.
-    """
-    #
-    warn("Untested and probably not correct.")
-    #
-    if "CH" not in results.keys():
-        results["CH"] = np.zeros(CH0.shape)
-    # calculate effective elastic tensor
-    du = u0[None,:] - u[edofMat]
-    # # Homogenized elasticity tensor
-    dobj = np.zeros(xPhys.shape[0])
-    for j in range(i,CH0.shape[-1]):
-        # calculate elemental compliance deviation
-        delta_ce = (np.dot(du[:,:,i], KE) * du[:,:,j]).sum(1)
-        deltac = (matinterpol(xPhys,**matinterpol_kw)[:,0]*delta_ce).sum()
-        results["CH"][i,j] = deltac / cellVolume
-        #results["CH"][i,j] = np.einsum('nj,nij,ni->n', du[:,:,i], Kes, du[:,:,j]).sum()
-        dc = (-1) * matinterpol(xPhys,**matinterpol_kw)[:,0]*delta_ce
-        dobj += 2*(deltac/cellVolume -CH0[i,j]) * dc
-    # fill off-diagonal
-    results["CH"][i:,i] = results["CH"][i,i:]
-    #
-    obj = (results["CH"][i,:] - CH0[i,:]).sum()**2 + \
-          (results["CH"][i:,:] - CH0[i,:]).sum()**2
-    return obj, dobj, True
+    warn("Untested.")
+    # entries of the target that matter, mirrored to make CH0 symmetric
+    mask = ~np.isnan(CH0)
+    mask = mask | mask.T
+    CH0 = np.where(np.isnan(CH0), CH0.T, CH0)
+    if weights is None:
+        weights = np.ones(CH0.shape)
+    # interpolated material property and its derivative
+    A = matinterpol(xPhys,**matinterpol_kw)[:,0]
+    dA = matinterpol_dx(xPhys,**matinterpol_kw)[:,0]
+    # homogenized tensor and element energies
+    CH, M = _homogenized_tensor_flux(u=u,
+                                     u0=u0,
+                                     edofMat=edofMat,
+                                     KE=KE,
+                                     A=A,
+                                     cellVolume=cellVolume,
+                                     mask=mask)
+    results["CH"] = CH
+    # objective and derivative with respect to CH
+    G = np.zeros(CH0.shape)
+    G[mask] = 2*weights[mask]*(CH[mask] - CH0[mask])
+    obj += (weights[mask]*(CH[mask] - CH0[mask])**2).sum()
+    # chain rule
+    dobj = dA / cellVolume * np.einsum('nij,ij->n', M, G)
+    return obj, dobj, None
 
 def stress_pnorm(u: np.ndarray,
                  i: int,
