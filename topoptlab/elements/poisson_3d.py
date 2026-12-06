@@ -176,3 +176,73 @@ def lk_poisson_aniso_3d(k: np.ndarray,
            -k[0,0]*l[1]*l[2]/(18*l[0]) + k[0,1]*l[2]/12 + k[0,1]*l[1]*l[2]*np.tan(g[0])/(18*l[0]) - k[0,2]*l[1]/24 + k[0,2]*l[1]*l[2]*np.tan(g[1])/(18*l[0]) + k[1,0]*l[2]/12 + k[1,0]*l[1]*l[2]*np.tan(g[0])/(18*l[0]) - k[1,1]*l[0]*l[2]/(18*l[1]) - k[1,1]*l[2]*np.tan(g[0])/6 - k[1,1]*l[1]*l[2]*np.tan(g[0])**2/(18*l[0]) + k[1,2]*l[0]/24 + k[1,2]*l[1]*np.tan(g[0])/24 - k[1,2]*l[2]*np.tan(g[1])/12 - k[1,2]*l[1]*l[2]*np.tan(g[0])*np.tan(g[1])/(18*l[0]) + k[2,0]*l[1]/24 + k[2,0]*l[1]*l[2]*np.tan(g[1])/(18*l[0]) - k[2,1]*l[0]/24 - k[2,1]*l[1]*np.tan(g[0])/24 - k[2,1]*l[2]*np.tan(g[1])/12 - k[2,1]*l[1]*l[2]*np.tan(g[0])*np.tan(g[1])/(18*l[0]) + k[2,2]*l[0]*l[1]/(36*l[2]) - k[2,2]*l[1]*l[2]*np.tan(g[1])**2/(18*l[0]),
            -k[0,0]*l[1]*l[2]/(9*l[0]) - k[0,1]*l[2]/12 + k[0,1]*l[1]*l[2]*np.tan(g[0])/(9*l[0]) - k[0,2]*l[1]/12 + k[0,2]*l[1]*l[2]*np.tan(g[1])/(9*l[0]) + k[1,0]*l[2]/12 + k[1,0]*l[1]*l[2]*np.tan(g[0])/(9*l[0]) + k[1,1]*l[0]*l[2]/(18*l[1]) - k[1,1]*l[1]*l[2]*np.tan(g[0])**2/(9*l[0]) + k[1,2]*l[0]/24 + k[1,2]*l[1]*np.tan(g[0])/12 - k[1,2]*l[2]*np.tan(g[1])/12 - k[1,2]*l[1]*l[2]*np.tan(g[0])*np.tan(g[1])/(9*l[0]) + k[2,0]*l[1]/12 + k[2,0]*l[1]*l[2]*np.tan(g[1])/(9*l[0]) + k[2,1]*l[0]/24 - k[2,1]*l[1]*np.tan(g[0])/12 + k[2,1]*l[2]*np.tan(g[1])/12 - k[2,1]*l[1]*l[2]*np.tan(g[0])*np.tan(g[1])/(9*l[0]) + k[2,2]*l[0]*l[1]/(18*l[2]) - k[2,2]*l[1]*l[2]*np.tan(g[1])**2/(9*l[0]),
            k[0,0]*l[1]*l[2]/(9*l[0]) - k[0,1]*l[2]/12 - k[0,1]*l[1]*l[2]*np.tan(g[0])/(9*l[0]) - k[0,2]*l[1]/12 - k[0,2]*l[1]*l[2]*np.tan(g[1])/(9*l[0]) - k[1,0]*l[2]/12 - k[1,0]*l[1]*l[2]*np.tan(g[0])/(9*l[0]) + k[1,1]*l[0]*l[2]/(9*l[1]) + k[1,1]*l[2]*np.tan(g[0])/6 + k[1,1]*l[1]*l[2]*np.tan(g[0])**2/(9*l[0]) + k[1,2]*l[0]/12 + k[1,2]*l[1]*np.tan(g[0])/12 + k[1,2]*l[2]*np.tan(g[1])/12 + k[1,2]*l[1]*l[2]*np.tan(g[0])*np.tan(g[1])/(9*l[0]) - k[2,0]*l[1]/12 - k[2,0]*l[1]*l[2]*np.tan(g[1])/(9*l[0]) + k[2,1]*l[0]/12 + k[2,1]*l[1]*np.tan(g[0])/12 + k[2,1]*l[2]*np.tan(g[1])/12 + k[2,1]*l[1]*l[2]*np.tan(g[0])*np.tan(g[1])/(9*l[0]) + k[2,2]*l[0]*l[1]/(9*l[2]) + k[2,2]*l[1]*np.tan(g[1])/6 + k[2,2]*l[1]*l[2]*np.tan(g[1])**2/(9*l[0])]]) 
+
+def lf_gradflux_3d(grad: np.ndarray,
+                   k: float = 1.,
+                   l: np.ndarray = np.array([1.,1.,1.]),
+                   g: np.ndarray = np.array([0.,0.])) -> np.ndarray:
+    """
+    Compute nodal fluxes on trilinear hexahedral Lagrangian element
+    (1st order) due to a uniform gradient via analytical integration.
+    Element shape is a parallelepiped and we assume isotropic conductivity.
+
+    Parameters
+    ----------
+    grad : np.ndarray shape (3)
+        uniform gradient.
+    k : float
+        heat conductivity.
+    l : np.ndarray (3)
+        side lengths of element.
+    g : np.ndarray (2)
+        angles of parallelepiped.
+
+    Returns
+    -------
+    fe : np.ndarray, shape (8,1)
+        nodal fluxes.
+
+    """
+    return np.array([[k*(-grad[0]*l[1]*l[2] - grad[1]*l[0]*l[2] + grad[1]*l[1]*l[2]*np.tan(g[0]) - grad[2]*l[0]*l[1] + grad[2]*l[1]*l[2]*np.tan(g[1]))/4],
+                     [k*(grad[0]*l[1]*l[2] - grad[1]*l[0]*l[2] - grad[1]*l[1]*l[2]*np.tan(g[0]) - grad[2]*l[0]*l[1] - grad[2]*l[1]*l[2]*np.tan(g[1]))/4],
+                     [k*(grad[0]*l[1]*l[2] + grad[1]*l[0]*l[2] - grad[1]*l[1]*l[2]*np.tan(g[0]) - grad[2]*l[0]*l[1] - grad[2]*l[1]*l[2]*np.tan(g[1]))/4],
+                     [k*(-grad[0]*l[1]*l[2] + grad[1]*l[0]*l[2] + grad[1]*l[1]*l[2]*np.tan(g[0]) - grad[2]*l[0]*l[1] + grad[2]*l[1]*l[2]*np.tan(g[1]))/4],
+                     [k*(-grad[0]*l[1]*l[2] - grad[1]*l[0]*l[2] + grad[1]*l[1]*l[2]*np.tan(g[0]) + grad[2]*l[0]*l[1] + grad[2]*l[1]*l[2]*np.tan(g[1]))/4],
+                     [k*(grad[0]*l[1]*l[2] - grad[1]*l[0]*l[2] - grad[1]*l[1]*l[2]*np.tan(g[0]) + grad[2]*l[0]*l[1] - grad[2]*l[1]*l[2]*np.tan(g[1]))/4],
+                     [k*(grad[0]*l[1]*l[2] + grad[1]*l[0]*l[2] - grad[1]*l[1]*l[2]*np.tan(g[0]) + grad[2]*l[0]*l[1] - grad[2]*l[1]*l[2]*np.tan(g[1]))/4],
+                     [k*(-grad[0]*l[1]*l[2] + grad[1]*l[0]*l[2] + grad[1]*l[1]*l[2]*np.tan(g[0]) + grad[2]*l[0]*l[1] + grad[2]*l[1]*l[2]*np.tan(g[1]))/4]])
+
+def lf_gradflux_aniso_3d(grad: np.ndarray,
+                         k: np.ndarray,
+                         l: np.ndarray = np.array([1.,1.,1.]),
+                         g: np.ndarray = np.array([0.,0.])) -> np.ndarray:
+    """
+    Compute nodal fluxes on trilinear hexahedral Lagrangian element
+    (1st order) due to a uniform gradient via analytical integration.
+    Element shape is a parallelepiped and we assume anisotropic conductivity.
+
+    Parameters
+    ----------
+    grad : np.ndarray shape (3)
+        uniform gradient.
+    k : np.ndarray, shape (3,3)
+        anisotropic heat conductivity.
+    l : np.ndarray (3)
+        side lengths of element.
+    g : np.ndarray (2)
+        angles of parallelepiped.
+
+    Returns
+    -------
+    fe : np.ndarray, shape (8,1)
+        nodal fluxes.
+
+    """
+    return np.array([[-grad[0]*k[0,0]*l[1]*l[2]/4 - grad[0]*k[1,0]*l[0]*l[2]/4 + grad[0]*k[1,0]*l[1]*l[2]*np.tan(g[0])/4 - grad[0]*k[2,0]*l[0]*l[1]/4 + grad[0]*k[2,0]*l[1]*l[2]*np.tan(g[1])/4 - grad[1]*k[0,1]*l[1]*l[2]/4 - grad[1]*k[1,1]*l[0]*l[2]/4 + grad[1]*k[1,1]*l[1]*l[2]*np.tan(g[0])/4 - grad[1]*k[2,1]*l[0]*l[1]/4 + grad[1]*k[2,1]*l[1]*l[2]*np.tan(g[1])/4 - grad[2]*k[0,2]*l[1]*l[2]/4 - grad[2]*k[1,2]*l[0]*l[2]/4 + grad[2]*k[1,2]*l[1]*l[2]*np.tan(g[0])/4 - grad[2]*k[2,2]*l[0]*l[1]/4 + grad[2]*k[2,2]*l[1]*l[2]*np.tan(g[1])/4],
+                     [grad[0]*k[0,0]*l[1]*l[2]/4 - grad[0]*k[1,0]*l[0]*l[2]/4 - grad[0]*k[1,0]*l[1]*l[2]*np.tan(g[0])/4 - grad[0]*k[2,0]*l[0]*l[1]/4 - grad[0]*k[2,0]*l[1]*l[2]*np.tan(g[1])/4 + grad[1]*k[0,1]*l[1]*l[2]/4 - grad[1]*k[1,1]*l[0]*l[2]/4 - grad[1]*k[1,1]*l[1]*l[2]*np.tan(g[0])/4 - grad[1]*k[2,1]*l[0]*l[1]/4 - grad[1]*k[2,1]*l[1]*l[2]*np.tan(g[1])/4 + grad[2]*k[0,2]*l[1]*l[2]/4 - grad[2]*k[1,2]*l[0]*l[2]/4 - grad[2]*k[1,2]*l[1]*l[2]*np.tan(g[0])/4 - grad[2]*k[2,2]*l[0]*l[1]/4 - grad[2]*k[2,2]*l[1]*l[2]*np.tan(g[1])/4],
+                     [grad[0]*k[0,0]*l[1]*l[2]/4 + grad[0]*k[1,0]*l[0]*l[2]/4 - grad[0]*k[1,0]*l[1]*l[2]*np.tan(g[0])/4 - grad[0]*k[2,0]*l[0]*l[1]/4 - grad[0]*k[2,0]*l[1]*l[2]*np.tan(g[1])/4 + grad[1]*k[0,1]*l[1]*l[2]/4 + grad[1]*k[1,1]*l[0]*l[2]/4 - grad[1]*k[1,1]*l[1]*l[2]*np.tan(g[0])/4 - grad[1]*k[2,1]*l[0]*l[1]/4 - grad[1]*k[2,1]*l[1]*l[2]*np.tan(g[1])/4 + grad[2]*k[0,2]*l[1]*l[2]/4 + grad[2]*k[1,2]*l[0]*l[2]/4 - grad[2]*k[1,2]*l[1]*l[2]*np.tan(g[0])/4 - grad[2]*k[2,2]*l[0]*l[1]/4 - grad[2]*k[2,2]*l[1]*l[2]*np.tan(g[1])/4],
+                     [-grad[0]*k[0,0]*l[1]*l[2]/4 + grad[0]*k[1,0]*l[0]*l[2]/4 + grad[0]*k[1,0]*l[1]*l[2]*np.tan(g[0])/4 - grad[0]*k[2,0]*l[0]*l[1]/4 + grad[0]*k[2,0]*l[1]*l[2]*np.tan(g[1])/4 - grad[1]*k[0,1]*l[1]*l[2]/4 + grad[1]*k[1,1]*l[0]*l[2]/4 + grad[1]*k[1,1]*l[1]*l[2]*np.tan(g[0])/4 - grad[1]*k[2,1]*l[0]*l[1]/4 + grad[1]*k[2,1]*l[1]*l[2]*np.tan(g[1])/4 - grad[2]*k[0,2]*l[1]*l[2]/4 + grad[2]*k[1,2]*l[0]*l[2]/4 + grad[2]*k[1,2]*l[1]*l[2]*np.tan(g[0])/4 - grad[2]*k[2,2]*l[0]*l[1]/4 + grad[2]*k[2,2]*l[1]*l[2]*np.tan(g[1])/4],
+                     [-grad[0]*k[0,0]*l[1]*l[2]/4 - grad[0]*k[1,0]*l[0]*l[2]/4 + grad[0]*k[1,0]*l[1]*l[2]*np.tan(g[0])/4 + grad[0]*k[2,0]*l[0]*l[1]/4 + grad[0]*k[2,0]*l[1]*l[2]*np.tan(g[1])/4 - grad[1]*k[0,1]*l[1]*l[2]/4 - grad[1]*k[1,1]*l[0]*l[2]/4 + grad[1]*k[1,1]*l[1]*l[2]*np.tan(g[0])/4 + grad[1]*k[2,1]*l[0]*l[1]/4 + grad[1]*k[2,1]*l[1]*l[2]*np.tan(g[1])/4 - grad[2]*k[0,2]*l[1]*l[2]/4 - grad[2]*k[1,2]*l[0]*l[2]/4 + grad[2]*k[1,2]*l[1]*l[2]*np.tan(g[0])/4 + grad[2]*k[2,2]*l[0]*l[1]/4 + grad[2]*k[2,2]*l[1]*l[2]*np.tan(g[1])/4],
+                     [grad[0]*k[0,0]*l[1]*l[2]/4 - grad[0]*k[1,0]*l[0]*l[2]/4 - grad[0]*k[1,0]*l[1]*l[2]*np.tan(g[0])/4 + grad[0]*k[2,0]*l[0]*l[1]/4 - grad[0]*k[2,0]*l[1]*l[2]*np.tan(g[1])/4 + grad[1]*k[0,1]*l[1]*l[2]/4 - grad[1]*k[1,1]*l[0]*l[2]/4 - grad[1]*k[1,1]*l[1]*l[2]*np.tan(g[0])/4 + grad[1]*k[2,1]*l[0]*l[1]/4 - grad[1]*k[2,1]*l[1]*l[2]*np.tan(g[1])/4 + grad[2]*k[0,2]*l[1]*l[2]/4 - grad[2]*k[1,2]*l[0]*l[2]/4 - grad[2]*k[1,2]*l[1]*l[2]*np.tan(g[0])/4 + grad[2]*k[2,2]*l[0]*l[1]/4 - grad[2]*k[2,2]*l[1]*l[2]*np.tan(g[1])/4],
+                     [grad[0]*k[0,0]*l[1]*l[2]/4 + grad[0]*k[1,0]*l[0]*l[2]/4 - grad[0]*k[1,0]*l[1]*l[2]*np.tan(g[0])/4 + grad[0]*k[2,0]*l[0]*l[1]/4 - grad[0]*k[2,0]*l[1]*l[2]*np.tan(g[1])/4 + grad[1]*k[0,1]*l[1]*l[2]/4 + grad[1]*k[1,1]*l[0]*l[2]/4 - grad[1]*k[1,1]*l[1]*l[2]*np.tan(g[0])/4 + grad[1]*k[2,1]*l[0]*l[1]/4 - grad[1]*k[2,1]*l[1]*l[2]*np.tan(g[1])/4 + grad[2]*k[0,2]*l[1]*l[2]/4 + grad[2]*k[1,2]*l[0]*l[2]/4 - grad[2]*k[1,2]*l[1]*l[2]*np.tan(g[0])/4 + grad[2]*k[2,2]*l[0]*l[1]/4 - grad[2]*k[2,2]*l[1]*l[2]*np.tan(g[1])/4],
+                     [-grad[0]*k[0,0]*l[1]*l[2]/4 + grad[0]*k[1,0]*l[0]*l[2]/4 + grad[0]*k[1,0]*l[1]*l[2]*np.tan(g[0])/4 + grad[0]*k[2,0]*l[0]*l[1]/4 + grad[0]*k[2,0]*l[1]*l[2]*np.tan(g[1])/4 - grad[1]*k[0,1]*l[1]*l[2]/4 + grad[1]*k[1,1]*l[0]*l[2]/4 + grad[1]*k[1,1]*l[1]*l[2]*np.tan(g[0])/4 + grad[1]*k[2,1]*l[0]*l[1]/4 + grad[1]*k[2,1]*l[1]*l[2]*np.tan(g[1])/4 - grad[2]*k[0,2]*l[1]*l[2]/4 + grad[2]*k[1,2]*l[0]*l[2]/4 + grad[2]*k[1,2]*l[1]*l[2]*np.tan(g[0])/4 + grad[2]*k[2,2]*l[0]*l[1]/4 + grad[2]*k[2,2]*l[1]*l[2]*np.tan(g[1])/4]])

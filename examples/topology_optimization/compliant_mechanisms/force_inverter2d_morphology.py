@@ -21,6 +21,7 @@ if __name__ == "__main__":
            "erode": 7,
            "open": 8,
            "close": 9}
+    display = True
     write_log = False
     #
     import sys
@@ -35,7 +36,9 @@ if __name__ == "__main__":
     if len(sys.argv)>5:
         penal = float(sys.argv[5])
     if len(sys.argv)>6:
-        write_log = bool(int(sys.argv[6]))
+        display = bool(int(sys.argv[6]))
+    if len(sys.argv)>7:
+        write_log = bool(int(sys.argv[7]))
     # indicator of the output dof (x displacement of the output node)
     l = np.zeros((2*(nelx+1)*(nely+1), 1))
     l[2*nelx*(nely+1), 0] = -1
@@ -82,4 +85,5 @@ if __name__ == "__main__":
                      f"vol = {xPhys.mean():.2f}")
         ax.axis("off")
     fig.tight_layout()
-    plt.show()
+    if display:
+        plt.show()

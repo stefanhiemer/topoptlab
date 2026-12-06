@@ -14,7 +14,8 @@ from topoptlab.material_interpolation import simp, simp_dx,\
 #
 from topoptlab.filter.matrix_filter import assemble_matrix_filter
 #
-from topoptlab.fem import create_matrixinds,assemble_matrix,apply_bc
+from topoptlab.fem import create_matrixinds,assemble_matrix
+from topoptlab.fem_solvers.bc_routines import apply_bc
 from topoptlab.example_bc.lin_elast import mbb_2d,mbb_3d
 from topoptlab.example_bc.heat_conduction import heatplate_2d
 # element related things

@@ -40,6 +40,7 @@ from topoptlab.topology_opt.history import initialize_history, update_history
 from topoptlab.topology_opt.optimizer import initialize_optimizer
 from topoptlab.topology_opt.solver_routines import adjoint_loop, initialize_problems, solver_loop
 from topoptlab.topology_opt.plotting import initialize_plotting
+from topoptlab.topology_opt.properties import collect_properties
 
 def initialize_materialinterpolation(
         matinterpol_kw: None | dict | list[dict | list[dict]],
@@ -557,6 +558,11 @@ def main(nelx: int, nely: int,
         # solve FEM, calculate obj. func. and gradients.
         ### solve physical problems
         parameters["xPhys"] = xPhys
+        # material properties of solvers that do not interpolate internally
+        parameters["props"], parameters["props_dx"] = collect_properties(
+                                                        problems=problems,
+                                                        xPhys=xPhys,
+                                                        interpol_kw=interpol_kw)
         if problems:
             state = solver_loop(problems,
                                 state,
@@ -617,7 +623,10 @@ def main(nelx: int, nely: int,
                 adj[:, i:i+1] = adj_out[f"adj_{_solver0.fieldname}"]
             #
             log.debug(f"adj: it.: {loop}, problem: {i}, min. adj: {np.min(adj[:,i]):.12f}, med. adj: {np.median(adj[:,i]):.12f}, max. adj: {np.max(adj[:,i]):.12f}")
-
+        # sensitivity once after all load cases: it sums over all columns
+        # (u[:,i], adj[:,i]), so calling it per load case would count columns
+        # several times or use stale columns of previous iterations
+        if self_adj is not None:
             dobj[:] += _solver0.sensitivity(state=state,
                                             parameters=parameters,
                                             adjoint=adj,
@@ -664,12 +673,13 @@ def main(nelx: int, nely: int,
                                            interpol_kw=interpol_kw,
                                            logger=log)
                     adj[:, j:j+1] = adj_out[f"adj_{_solver0.fieldname}"]
-
+            # sensitivity once after all load cases (see objective above)
+            if self_adj_c is not None:
                 dsens_c = _solver0.sensitivity(state=state,
-                                                parameters=parameters,
-                                                adjoint=adj,
-                                                solver_kw=solver_kw[0],
-                                                logger=log)
+                                               parameters=parameters,
+                                               adjoint=adj,
+                                               solver_kw=solver_kw[0],
+                                               logger=log)
                 dconstr[:, 0] += dsens_c["dL_dxPhys"][:, 0]
             # apply constraint type sign
             if c["type"] == "leq":
@@ -808,6 +818,10 @@ def main(nelx: int, nely: int,
                                                                 active_mask=active_mask)
                 # solve FEM at xmma
                 parameters_inner = {**parameters, "xPhys": xPhys_new}
+                parameters_inner["props"], parameters_inner["props_dx"] = \
+                    collect_properties(problems=problems,
+                                       xPhys=xPhys_new,
+                                       interpol_kw=interpol_kw)
                 if problems:
                     state_inner = solver_loop(problems,
                                               state_inner,

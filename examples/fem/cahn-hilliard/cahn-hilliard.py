@@ -14,7 +14,8 @@ from topoptlab.elements.mass_scalar_2d import lm_mass_2d
 from topoptlab.elements.poisson_2d import lk_poisson_2d
 from topoptlab.elements.monomial_scalar import _lm_monomial
 # generic functions for solving phys. problem
-from topoptlab.fem import assemble_matrix,apply_bc
+from topoptlab.fem import assemble_matrix
+from topoptlab.fem_solvers.bc_routines import apply_bc
 # boundary condition
 # output final design to a Paraview readable format
 from topoptlab.utils import map_eltoimg

@@ -37,7 +37,8 @@ from topoptlab.elements.heatexpansion_2d import _fk_heatexp_2d
 from topoptlab.elements.heatexpansion_3d import _fk_heatexp_3d
 from topoptlab.material_interpolation import simp,simp_dx,ramp,ramp_dx
 # generic functions for solving phys. problem
-from topoptlab.fem import assemble_matrix,apply_bc
+from topoptlab.fem import assemble_matrix
+from topoptlab.fem_solvers.bc_routines import apply_bc
 from topoptlab.solve_linsystem import solve_lin
 # constrained optimizers
 from topoptlab.optimizer.optimality_criterion import oc_top88,oc_mechanism,oc_generalized

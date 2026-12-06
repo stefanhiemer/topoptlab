@@ -5,7 +5,7 @@ from topoptlab.symbolic.inertia import inertia
 if __name__ == "__main__":
 
     #
-    for dim in range(1,2):
+    for dim in range(1,4):
         print(str(dim)+"D")
         if dim == 1:
             signature = "v: np.ndarray, l: np.ndarray = np.array([1.]), **kwargs: Any"

@@ -47,7 +47,7 @@ def initialize_problems(problems: list[Callable | list[Callable]],
     class or a list of solver classes forming a coupled group. Every group
     is paired with its own boundary condition callable and keyword
     arguments, and instantiated as
-    ``solver(**mesh_kw, 
+    ``solver(mesh=mesh_kw, 
              **solver_kw[i], 
              bc=bcs[i], 
              logger=logger)``.
@@ -61,7 +61,8 @@ def initialize_problems(problems: list[Callable | list[Callable]],
         Boundary condition callable(s), one per problem group. A single
         callable is broadcast to a one-element list.
     mesh_kw : dict
-        Mesh/discretization keyword arguments forwarded to every solver.
+        mesh information (see topoptlab.topology_opt.mesh.create_mesh)
+        passed as ``mesh`` to every solver.
     solver_kw : list of dict
         Per-problem-group keyword arguments forwarded to the solver
         constructor(s).
@@ -83,13 +84,13 @@ def initialize_problems(problems: list[Callable | list[Callable]],
     for i,problem in enumerate(problems):
         #
         if isinstance(problem, list) and all([callable(item) for item in problem]):
-            problems[i] = [solver(**mesh_kw,
+            problems[i] = [solver(mesh=mesh_kw,
                                   **solver_kw[i], 
                                   bc=bcs[i],
                                   logger=logger) \
                             for solver in problem]
         elif callable(problem):
-            problems[i] = problem(**mesh_kw,
+            problems[i] = problem(mesh=mesh_kw,
                                   **solver_kw[i], 
                                   bc=bcs[i], 
                                   logger=logger)

@@ -12,7 +12,8 @@ from topoptlab.elements.linear_elasticity import _lk_linear_elast
 from topoptlab.elements.heatexpansion_2d import _fk_heatexp_2d
 from topoptlab.elements.heatexpansion_3d import _fk_heatexp_3d
 # generic functions for solving phys. problem
-from topoptlab.fem import assemble_matrix,assemble_rhs,apply_bc
+from topoptlab.fem import assemble_matrix,assemble_rhs
+from topoptlab.fem_solvers.bc_routines import apply_bc
 from topoptlab.solve_linsystem import solve_lin
 # output final design to a Paraview readable format
 from topoptlab.output_designs import export_vtk

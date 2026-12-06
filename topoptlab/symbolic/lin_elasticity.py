@@ -73,9 +73,10 @@ def stiffness_matrix(ndim : int,
                            symmetry=True) #simplify_matrix( integrand.integral(ref,x,t) )
 
 def strainforces(ndim : int,
-                 c : None | MatrixFunction, 
+                 c : None | MatrixFunction,
+                 eps : None | MatrixFunction = None,
                  plane_stress : bool = False,
-                 element_type : str ="Lagrange",
+                 element_type : str = "Lagrange",
                  order : int = 1,
                  return_integrand : bool = False,
                  backend : str = "sympy") -> MatrixFunction:
@@ -89,6 +90,10 @@ def strainforces(ndim : int,
         number of spatial dimensions. Must be between 1 and 3.
     c : None or symfem.functions.MatrixFunction
         stiffness tensor . if None, generic stiffness tensor is assumed.
+    eps : None or symfem.functions.MatrixFunction
+        strains in Voigt notation of shape ((ndim**2 + ndim)/2,1). May depend
+        on the spatial coordinates. If None, a uniform strain is assumed and
+        generated from symbols eps1, eps2, ...
     element_type : str
         type of element.
     order : int
@@ -115,9 +120,10 @@ def strainforces(ndim : int,
         c = generate_constMatrix(ncol=int((ndim**2 + ndim) /2),
                                  nrow=int((ndim**2 + ndim) /2),
                                  name="c")
-    # strains
-    eps = generate_constMatrix(ncol=1,nrow=int((ndim**2 + ndim) /2),
-                               name="eps")
+    # uniform strains
+    if eps is None:
+        eps = generate_constMatrix(ncol=1,nrow=int((ndim**2 + ndim) /2),
+                                   name="eps")
     #
     b = small_strain_matrix(ndim=ndim,
                             nd_inds=nd_inds,
@@ -133,8 +139,8 @@ def strainforces(ndim : int,
     return simplify_matrix(M=integrate(M=integrand,
                                        domain=ref,
                                        variables=x,
-                                       dummy_vars=t, 
-                                       parallel=None, 
+                                       dummy_vars=t,
+                                       parallel=None,
                                        symmetry=False,
                                        backend=backend))
 

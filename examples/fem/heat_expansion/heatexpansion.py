@@ -19,7 +19,8 @@ from topoptlab.elements.poisson_2d import lk_poisson_2d
 from topoptlab.elements.poisson_3d import lk_poisson_3d
 from topoptlab.elements.heatexpansion_2d import _fk_heatexp_2d
 # generic functions for solving phys. problem
-from topoptlab.fem import assemble_matrix,apply_bc
+from topoptlab.fem import assemble_matrix
+from topoptlab.fem_solvers.bc_routines import apply_bc
 from topoptlab.solve_linsystem import solve_lin
 # output final design to a Paraview readable format
 from topoptlab.output_designs import export_vtk

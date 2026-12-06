@@ -5,7 +5,8 @@ import numpy as np
 from topoptlab.fem import create_matrixinds
 from topoptlab.elements.bilinear_quadrilateral import create_edofMat as create_edofMat2d
 from topoptlab.elements.trilinear_hexahedron import create_edofMat as create_edofMat3d
-from topoptlab.fem import assemble_matrix,apply_bc
+from topoptlab.fem import assemble_matrix
+from topoptlab.fem_solvers.bc_routines import apply_bc
 from topoptlab.solve_linsystem import solve_lin
 
 # nonlinear material model

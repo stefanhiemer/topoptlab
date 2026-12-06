@@ -1,146 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-from abc import ABC, abstractmethod
 from collections.abc import Callable
 
 from itertools import product
 
 import numpy as np
-from scipy.sparse import coo_array,csc_array,sparray
+from scipy.sparse import coo_array,csc_array
 from scipy.special import roots_jacobi
-
-from cvxopt import spmatrix
 
 from topoptlab.elements.bilinear_quadrilateral import shape_functions
 
-class FEM_Phys(ABC):
-    """
-    Base class for different FEM physical problems.
-    """
-    
-    @abstractmethod
-    def __init__(self) -> None:
-        """
-        Initialize the FEM problem.
-        
-        Returns
-        -------
-        None
-
-        """
-        ...
-        
-    @abstractmethod 
-    def assemble_system(self):
-        """
-        Assemble linear system for the global matrix.
-        
-        Returns
-        -------
-        None
-        
-        """
-        ...
-    
-    @abstractmethod
-    def bc(self):
-        """
-        Apply boundary conditions to linear system.
-        
-        Returns
-        -------
-        None
-        
-        """
-        ...
-    
-    @abstractmethod
-    def coupling(self):
-        """
-        Apply boundary conditions to linear system.
-        
-        Returns
-        -------
-        None
-        
-        """
-        ...
-    
-    @abstractmethod
-    def to_interpolation(self):
-        """
-        Problem specific interpolation.
-        
-        Returns
-        -------
-        None
-        
-        """
-        ...
-        
-    @abstractmethod
-    def _linsolve(self):
-        """
-        Solve linear system.
-        
-        Returns
-        -------
-        None
-        
-        """
-        ...
-    
-    @abstractmethod
-    def _nonlin_solve(self):
-        """
-        Solve nonlinear problem.
-        
-        Returns
-        -------
-        None
-        
-        """
-        ...
-    
-    @abstractmethod
-    def solve(self):
-        """
-        Solve generic problem. This calls _solve or _nonlinsolve depending on 
-        the function arguments.
-        
-        Returns
-        -------
-        None
-        
-        """
-        ...
-    
-    @abstractmethod    
-    def time_evolve(self):
-        """
-        Make a single timestep.
-        
-        Returns
-        -------
-        None
-        
-        """
-        ...
-    
-    @abstractmethod
-    def sources(self):
-        """
-        Create physics problem specific sources (e. g. strain, gravity).
-        
-        Returns
-        -------
-        None
-        
-        """
-        ...
-    
-
-def assemble_matrix(sK: np.ndarray, iK: np.ndarray, jK: np.ndarray,
-                    ndof: int, solver: str, springs: None | list
+def assemble_matrix(sK: np.ndarray,
+                    iK: np.ndarray,
+                    jK: np.ndarray,
+                    ndof: int,
+                    solver: str,
+                    springs: None | list
                     ) -> csc_array:
     """
     Assemble matrix from indices.
@@ -177,65 +51,6 @@ def assemble_matrix(sK: np.ndarray, iK: np.ndarray, jK: np.ndarray,
         for i,k in zip(inds,spring_const):
             M[i,i] += k
     return M
-
-def deleterowcol(A: csc_array, 
-                 delrow: np.ndarray, 
-                 delcol: np.ndarray) -> coo_array:
-    """
-    Copied from the topopt_cholmod.py code by Niels Aage and Villads Egede.
-
-    Parameters
-    ----------
-    A : scipy.sparse.sparray shape (nodf,ndof)
-        matrix.
-    delrow : np.ndarray
-        rows to delete .
-    delcol : np.ndarray
-        columns to delete .
-
-    Returns
-    -------
-    A : coo_array shape (ndof_new,ndof_new)
-        new matrix with rows and columns deleted.
-    """
-    # Assumes that matrix is in symmetric csc form
-    m = A.shape[0]
-    keep = np.delete(np.arange(0, m), delrow)
-    A = A[keep, :]
-    keep = np.delete(np.arange(0, m), delcol)
-    A = A[:, keep]
-    return A.tocoo()
-
-def apply_bc(K: sparray, solver: str,
-             free: None | np.ndarray = None,
-             fixed: None | np.ndarray = None) -> sparray | spmatrix:
-    """
-    Apply boundary conditions to matrix K. At the moment only implements 
-    Dirichlet boundary conditions equal to zero.
-
-    Parameters
-    ----------
-    K : scipy.sparse.sparray shape (nodf,ndof)
-        matrix.
-    free : np.ndarray
-        indices of variables for which we solve.
-    fixed : np.ndarray
-        indices of variables to be set to zero.
-
-    Returns
-    -------
-    K : scipy.sparse.sparray or cvxopt.spmatrix shape (ndof_new,ndof_new)
-        new matrix with applied boundary conditions.
-    """
-    if "scipy" in solver or "topoptlab" in solver:
-        #
-        K = K[free, :][:, free]
-    if "cvxopt" in solver:
-        # remove constrained dofs from matrix and convert to coo
-        K = deleterowcol(K,fixed,fixed).tocoo()
-        # solve system
-        K = spmatrix(K.data,K.row,K.col)
-    return K
 
 def create_matrixinds(edofMat: np.ndarray,
                       mode: str = "full") -> tuple[np.ndarray,np.ndarray]:

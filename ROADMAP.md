@@ -63,7 +63,9 @@ generalizations
 - [ ] add 1d elements
 - [ ] add 1D to topology optimization
 - [ ] generalize stress constraints to arbitrary failure criteria
-- [ ] wrap different physical phenomena in FEM_Phys class
+- [x] wrap different physical phenomena in FEM_Phys class (replaced by
+      `ProblemSolver`/`FEMSolver` with operator presets, see
+      solver_architecture_plan.md)
 - [ ] generalize boundary conditions
 - [ ] generalize filters to multimaterial optimization
 - [ ] generalize filters to orientation variables

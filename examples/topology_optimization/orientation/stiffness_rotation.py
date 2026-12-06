@@ -25,7 +25,8 @@ from topoptlab.elements.bodyforce_3d import lf_bodyforce_3d
 
 from topoptlab.material_interpolation import simp,simp_dx,ramp,ramp_dx
 # generic functions for solving phys. problem
-from topoptlab.fem import assemble_matrix,apply_bc
+from topoptlab.fem import assemble_matrix
+from topoptlab.fem_solvers.bc_routines import apply_bc
 from topoptlab.solve_linsystem import solve_lin
 # optimizers
 from mmapy import mmasub

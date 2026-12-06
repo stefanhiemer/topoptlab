@@ -5,7 +5,8 @@ import pytest
 
 from topoptlab.elements.linear_interval import shape_functions_dxi, jacobian,\
                                                invjacobian, bmatrix
-from topoptlab.elements.poisson import _lk_poisson
+from topoptlab.elements.poisson import _lk_poisson, _lf_gradflux
+from topoptlab.elements.poisson_1d import lk_poisson_1d, lf_gradflux_1d
 from topoptlab.elements.linear_elasticity import _lk_linear_elast, _lf_strain
 from topoptlab.elements.mass_scalar import _lm_mass as _lm_mass_scalar
 from topoptlab.elements.mass_vector import _lm_mass as _lm_mass_vector
@@ -17,6 +18,15 @@ from topoptlab.elements.intertia import lk_intertia
 from topoptlab.elements.inertia_1d import lk_inertia_1d, lf_convective_1d
 from topoptlab.elements.nonlinear_elasticity import _lk_nonlinear_elast
 from topoptlab.elements.bar_1d import lk_bar_1d
+from topoptlab.elements.linear_elasticity_1d import lk_linear_elast_1d, lf_strain_1d
+from topoptlab.elements.mass_scalar_1d import lm_mass_1d as lm_mass_scalar_1d
+from topoptlab.elements.mass_vector_1d import lm_mass_1d as lm_mass_vector_1d
+from topoptlab.elements.monomial_scalar_1d import lm_cubic_1d
+from topoptlab.elements.bodyforce_1d import lf_bodyforce_1d
+from topoptlab.elements.screenedpoisson_1d import lk_screened_poisson_1d
+from topoptlab.elements.heatexpansion_1d import fk_heatexp_1d
+from topoptlab.elements.linear_interval import shape_functions
+from topoptlab.fem import get_integrpoints
 from topoptlab.elements.check_tangents import check_tangent_fd
 from topoptlab.material_models.stvenant import stvenant_matmodel
 from topoptlab.material_models.neohooke import neohookean_matmodel
@@ -57,6 +67,20 @@ def test_poisson_elast(k):
                     array([[-1.,1.],[-1.,1.]])*k*0.1*A[:,None])
     return
 
+@pytest.mark.parametrize('k', [1., 2.5])
+def test_poisson_1d(k):
+    # analytical vs numerical stiffness matrix
+    assert_allclose(lk_poisson_1d(k=k, A=A, l=l),
+                    _lk_poisson(xe=xe, k=array([[k]]), t=A))
+    # analytical vs numerical nodal fluxes of uniform gradient
+    assert_allclose(lf_gradflux_1d(grad=0.1, k=k, A=A),
+                    _lf_gradflux(xe=xe, grad=array([0.1]), k=array([[k]]),
+                                 t=A))
+    # nodal fluxes equal Ke @ phi_e for the linear field phi = 0.1*x
+    assert_allclose(lf_gradflux_1d(grad=0.1, k=k, A=A),
+                    lk_poisson_1d(k=k, A=A, l=l)@(0.1*xe))
+    return
+
 def test_mass_bodyforce():
     ref = array([_l/6*array([[2.,1.],[1.,2.]]) for _l in l])
     assert_allclose(_lm_mass_scalar(xe=xe, t=A), A[:,None,None]*ref)
@@ -66,6 +90,47 @@ def test_mass_bodyforce():
                     array([[_A*_l,_A*_l] for _A,_l in zip(A,l)]))
     # scalar thickness
     assert_allclose(_lm_mass_scalar(xe=xe, t=0.5), 0.5*ref)
+    return
+
+@pytest.mark.parametrize('p', [1., 2.5])
+def test_analytical_1d(p):
+    # mass matrices
+    assert_allclose(lm_mass_scalar_1d(p=p, A=A, l=l),
+                    p*_lm_mass_scalar(xe=xe, t=A))
+    assert_allclose(lm_mass_vector_1d(p=p, A=A, l=l),
+                    p*_lm_mass_vector(xe=xe, t=A))
+    # cubic monomial
+    u = array([[0.3,-1.2],[2.,0.5]])
+    assert_allclose(lm_cubic_1d(u=u, p=p, A=A, l=l),
+                    A[:,None,None]*_lm_monomial(xe=xe, u=u, n=3, p=p))
+    # body force
+    assert_allclose(lf_bodyforce_1d(b=p, A=A, l=l),
+                    _lf_bodyforce(xe=xe, b=array([p]), t=A))
+    # linear elasticity
+    assert_allclose(lk_linear_elast_1d(E=p, A=A, l=l),
+                    _lk_linear_elast(xe=xe, c=array([[p]]), t=A))
+    assert_allclose(lf_strain_1d(eps=0.1, E=p, A=A),
+                    _lf_strain(xe=xe, eps=array([0.1]), c=array([[p]]), t=A))
+    # screened poisson
+    assert_allclose(lk_screened_poisson_1d(k=p, A=A, l=l),
+                    _lk_poisson(xe=xe, k=array([[p]]), t=A) + \
+                    _lm_mass_scalar(xe=xe, t=A))
+    return
+
+@pytest.mark.parametrize('E, a', [(1., 0.1), (2.5, 0.3)])
+def test_heatexp_1d(E, a):
+    # reference by quadrature of int B^T E a N dx
+    x, w = get_integrpoints(ndim=1, nq=2, method="gauss-legendre")
+    B, detJ = bmatrix(xi=x[:,0], xe=xe, all_elems=True, return_detJ=True)
+    B = B.reshape(2, w.shape[0], 1, 2)
+    detJ = detJ.reshape(2, w.shape[0])
+    N = shape_functions(xi=x[:,0])[None,:,None,:]
+    ref = (w[None,:,None,None]*B.transpose(0,1,3,2)*E*a*N*\
+           detJ[:,:,None,None]).sum(axis=1)*A[:,None,None]
+    assert_allclose(fk_heatexp_1d(E=E, a=a, A=A), ref)
+    # uniform temperature change equals uniform thermal strain a*DeltaT
+    assert_allclose(fk_heatexp_1d(E=E, a=a, DeltaT=array([2.,2.]), A=A),
+                    lf_strain_1d(eps=2*a, E=E, A=A))
     return
 
 @pytest.mark.parametrize('v', [array([1.,2.]), array([-0.5,3.])])

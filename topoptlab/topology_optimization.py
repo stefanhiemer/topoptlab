@@ -16,7 +16,8 @@ from topoptlab.filter.workflows import prepare_filters,sensitivity_propagation,f
 # default application case that provides boundary conditions, etc.
 from topoptlab.example_bc.lin_elast import mbb_2d
 # set up finite element problem
-from topoptlab.fem import create_matrixinds,assemble_matrix,apply_bc
+from topoptlab.fem import create_matrixinds,assemble_matrix
+from topoptlab.fem_solvers.bc_routines import apply_bc
 from topoptlab.elements.bilinear_quadrilateral import create_edofMat as create_edofMat2d
 from topoptlab.elements.trilinear_hexahedron import create_edofMat as create_edofMat3d
 # different elements/physics
@@ -932,6 +933,7 @@ def main(nelx: int, nely: int,
                                                 edofMat=edofMat,
                                                 Kes=Kes,
                                                 matinterpol=matinterpol,
+                                                matinterpol_dx=matinterpol_dx,
                                                 matinterpol_kw=matinterpol_kw,
                                                 mapping=mapping, 
                                                 invmapping=invmapping,
@@ -992,6 +994,7 @@ def main(nelx: int, nely: int,
                                                        edofMat=edofMat,
                                                        Kes=Kes,
                                                        matinterpol=matinterpol,
+                                                       matinterpol_dx=matinterpol_dx,
                                                        matinterpol_kw=matinterpol_kw,
                                                        mapping=mapping, 
                                                        invmapping=invmapping,
@@ -1184,6 +1187,7 @@ def main(nelx: int, nely: int,
                                                         edofMat=edofMat, 
                                                         Kes=Kes_new,
                                                         matinterpol=matinterpol,
+                                                        matinterpol_dx=matinterpol_dx,
                                                         matinterpol_kw=matinterpol_kw,
                                                         mapping=mapping, 
                                                         invmapping=invmapping,
@@ -1203,6 +1207,7 @@ def main(nelx: int, nely: int,
                                                                edofMat=edofMat, 
                                                                Kes=Kes_new,
                                                                matinterpol=matinterpol,
+                                                               matinterpol_dx=matinterpol_dx,
                                                                matinterpol_kw=matinterpol_kw,
                                                                mapping=mapping, 
                                                                invmapping=invmapping,

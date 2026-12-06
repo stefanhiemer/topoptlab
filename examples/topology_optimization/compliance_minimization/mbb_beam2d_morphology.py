@@ -20,6 +20,7 @@ if __name__ == "__main__":
            "erode": 7,
            "open": 8,
            "close": 9}
+    display = True
     write_log = False
     #
     import sys
@@ -34,7 +35,9 @@ if __name__ == "__main__":
     if len(sys.argv)>5:
         penal = float(sys.argv[5])
     if len(sys.argv)>6:
-        write_log = bool(int(sys.argv[6]))
+        display = bool(int(sys.argv[6]))
+    if len(sys.argv)>7:
+        write_log = bool(int(sys.argv[7]))
     # run one optimization per filter and collect the physical designs
     designs = {}
     for name, ft in fts.items():
@@ -75,4 +78,5 @@ if __name__ == "__main__":
                      f"vol = {xPhys.mean():.2f}")
         ax.axis("off")
     fig.tight_layout()
-    plt.show()
+    if display:
+        plt.show()
