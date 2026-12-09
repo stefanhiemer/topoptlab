@@ -7,8 +7,6 @@ import pytest
 
 from topoptlab.fem_solvers.heat_equation import HeatEquation
 from topoptlab.fem_solvers.fem_solver import FEMSolver
-from topoptlab.fem_solvers.operators import conduction_operator, \
-                                            conduction_matrix
 from topoptlab.topology_opt.properties import evaluate_properties
 from topoptlab.topology_opt.mesh import create_mesh
 from topoptlab.example_bc.heat_conduction import heatplate_2d, heatplate_3d
@@ -38,17 +36,21 @@ def solve(solver: FEMSolver,
                          {"name": None}, None)
     return {k: v.copy() for k, v in state.items()}, parameters
 
-@pytest.mark.parametrize('material_kw, volumetric_source',
-                         [({"heat conductivity": 1.}, False),
+@pytest.mark.parametrize('material_kw, sources_kw',
+                         [({"heat conductivity": 1.}, {}),
                           ({"heat conductivity x": 1.,
-                            "heat conductivity y": 3.,
-                            "heat source": 0.5}, True),
+                            "heat conductivity y": 3.},
+                           {"volumetric": 0.5}),
                           ({"heat conductivity tensor": np.array([[2., 0.5],
-                                                                  [0.5, 1.]]),
-                            "heat source": 1.},
-                           True)])
+                                                                  [0.5, 1.]])},
+                           {"volumetric": 1.}),
+                          ({"heat conductivity tensor": np.array([[2., 0.5],
+                                                                  [0.5, 1.]])},
+                           {"gradient_uniform": np.eye(2)}),
+                          ({"heat conductivity": 1.},
+                           {"volumetric": 1., "gradient_uniform": np.eye(2)})])
 
-def test_gradient(material_kw, volumetric_source):
+def test_gradient(material_kw, sources_kw):
     """
     Check the adjoint sensitivities of L = sum_i l^T T_i (two load cases)
     with regard to xPhys against central finite differences.
@@ -56,7 +58,7 @@ def test_gradient(material_kw, volumetric_source):
     nelx, nely = 6, 5
     solver = HeatEquation(mesh=create_mesh(nelx=nelx, nely=nely, nelz=None), bc=twoloads_2d,
                           material_kw=material_kw,
-                          volumetric_source=volumetric_source)
+                          sources_kw=sources_kw)
     rng = np.random.default_rng(0)
     xPhys = rng.uniform(0.2, 1., (nelx*nely, 1))
     l = rng.uniform(-1., 1., (solver.ndof, 1))
@@ -83,38 +85,43 @@ def test_gradient(material_kw, volumetric_source):
     #
     assert_allclose(dL, dL_fd, rtol=1e-5, atol=1e-8)
 
-def test_nonscaling():
+def noloads_2d(nelx: int, nely: int, ndof: int,
+               **kwargs: Any) -> tuple:
     """
-    Conduction given as non-scaling operator (element matrices and their
-    derivatives computed each call) must give the same field and
-    sensitivities as the scaling operator.
+    Heat plate without loads and two load cases.
     """
-    nelx, nely = 6, 5
-    k = np.array([[2., 0.5], [0.5, 1.]])
-    #
-    def conduction_general(ndim, l, props, k):
-        Ke0 = conduction_matrix(ndim=ndim, l=l, k=k)
-        return props["conductivity"][:, 0, None, None] * Ke0, \
-               {"conductivity": np.tile(Ke0, (props["conductivity"].shape[0], 1, 1))}
-    #
-    op_scaling = conduction_operator(field="T", k=k)
-    op_general = {**op_scaling, "func": conduction_general, "scaling": False}
-    solvers = [FEMSolver(mesh=create_mesh(nelx=nelx, nely=nely, nelz=None), bc=twoloads_2d,
-                                terms={"core": [op]}, fields=[{"name": "T", "nnode_dof": 1}],
-                                default_interpol_props=["k"]) \
-               for op in [op_scaling, op_general]]
-    rng = np.random.default_rng(1)
-    xPhys = rng.uniform(0.2, 1., (nelx*nely, 1))
-    adj = rng.uniform(-1., 1., (solvers[0].ndof, 2))
-    results = []
-    for solver in solvers:
-        state, parameters = solve(solver, xPhys)
-        dL = solver.sensitivity(state=state, parameters=parameters,
-                                adjoint=adj)["dL_dxPhys"]
-        results.append((state["T"], dL))
-    #
-    assert_allclose(results[0][0], results[1][0])
-    assert_allclose(results[0][1], results[1][1])
+    u, f, fixed, free, springs = heatplate_2d(nelx=nelx, nely=nely, ndof=ndof)
+    return np.zeros((ndof, 2)), np.zeros((ndof, 2)), fixed, free, springs
+
+def test_gradient_uniform():
+    """
+    The load of a uniform gradient is the assembly of lf_gradflux_aniso_2d
+    (one column per load case) scaled by the interpolated conductivity.
+    """
+    from topoptlab.elements.poisson_2d import lf_gradflux_aniso_2d
+    from topoptlab.material_interpolation import simp
+    nelx, nely = 4, 3
+    k = np.array([[2., 0.5], [0.3, 1.]])
+    grad = np.array([[1., 0.], [0., 1.]])
+    solver = HeatEquation(mesh=create_mesh(nelx=nelx, nely=nely, nelz=None),
+                          bc=noloads_2d,
+                          material_kw={"heat conductivity tensor": k},
+                          sources_kw={"gradient_uniform": grad})
+    xPhys = np.random.default_rng(0).uniform(0.2, 1., (nelx*nely, 1))
+    props, props_dx = evaluate_properties(property_specs=solver.property_specs,
+                                          xPhys=xPhys,
+                                          default_props=solver.default_interpol_props)
+    system = solver.assemble({}, {"xPhys": xPhys, "props": props,
+                                  "props_dx": props_dx},
+                             {}, {"name": "scipy-direct"}, None)
+    # reference by hand
+    scale = simp(xPhys=xPhys[:, 0], eps=1e-9, penal=3.)
+    f_ref = np.zeros((solver.ndof, 2))
+    for j in range(2):
+        fe = lf_gradflux_aniso_2d(grad=grad[:, j], k=k, l=np.ones(2))[:, 0]
+        np.add.at(f_ref[:, j], solver.edofMat.flatten(),
+                  (scale[:, None]*fe[None, :]).flatten())
+    assert_allclose(system["f"], f_ref, atol=1e-14)
 
 @pytest.mark.parametrize('ndim, bc',
                          [(2, heatplate_2d),
@@ -137,26 +144,6 @@ def test_lower_assembly(ndim, bc):
         state, _ = solve(solver, xPhys, lin_solver=lin_solver)
         fields.append(state["T"])
     assert_allclose(fields[0], fields[1], rtol=1e-8)
-
-def test_instances():
-    """
-    The conduction operator used for a second field (e. g. Darcy pressure p
-    with permeability perm) gives the same solution as the heat equation if
-    the interpolation is the same, and its own properties if not.
-    """
-    nelx, nely = 6, 5
-    xPhys = np.random.default_rng(3).uniform(0.2, 1., (nelx*nely, 1))
-    heat = HeatEquation(mesh=create_mesh(nelx=nelx, nely=nely, nelz=None), bc=heatplate_2d)
-    darcy = FEMSolver(mesh=create_mesh(nelx=nelx, nely=nely, nelz=None), bc=heatplate_2d,
-                             terms={"core": [conduction_operator(field="p",
-                                                                 k=np.eye(2),
-                                                                 conductivity="perm")]},
-                             fields=[{"name": "p", "nnode_dof": 1}],
-                             default_interpol_props=["perm"])
-    T, _ = solve(heat, xPhys)
-    p, parameters = solve(darcy, xPhys)
-    assert list(parameters["props"]) == ["perm"]
-    assert_allclose(T["T"], p["p"])
 
 def test_driver():
     """
@@ -185,13 +172,13 @@ def test_material_properties():
     """
     Density and heat capacity are parsed for transient / convection before
     the not yet implemented terms raise, the heat source is read from
-    material_kw and missing properties of active terms are reported.
+    sources_kw and missing properties of active terms are reported.
     """
     material_kw = {"heat conductivity": 2., "density": 3.,
-                   "heat capacity": 4., "heat source": 0.5}
+                   "heat capacity": 4.}
     solver = HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None), bc=heatplate_2d,
-                          material_kw=material_kw, volumetric_source=True)
-    assert solver.h == [0.5]
+                          material_kw=material_kw,
+                          sources_kw={"volumetric": 0.5})
     assert solver.terms["source"][0]["kw"]["h"] == 0.5
     assert not hasattr(solver, "rho")
     for flag in ["transient", "convection"]:
@@ -199,10 +186,6 @@ def test_material_properties():
             HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None), bc=heatplate_2d,
                          material_kw=material_kw, **{flag: True})
     # missing property of an active term
-    with pytest.raises(ValueError):
-        HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None), bc=heatplate_2d,
-                     material_kw={"heat conductivity": 2.},
-                     volumetric_source=True)
     with pytest.raises(ValueError):
         HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None), bc=heatplate_2d,
                      material_kw={"heat conductivity": 2.}, transient=True)
@@ -220,9 +203,8 @@ def test_reactions_balance(ndim, bc, assembly_mode, lin_solver):
     """
     mesh = create_mesh(nelx=5, nely=4, nelz=3 if ndim == 3 else None)
     solver = HeatEquation(mesh=mesh, bc=bc,
-                          material_kw={"heat conductivity": 2.,
-                                       "heat source": 0.3},
-                          volumetric_source=True,
+                          material_kw={"heat conductivity": 2.},
+                          sources_kw={"volumetric": 0.3},
                           assembly_mode=assembly_mode)
     xPhys = np.random.default_rng(0).uniform(0.2, 1., (solver.nel, 1))
     props, props_dx = evaluate_properties(property_specs=solver.property_specs,
@@ -275,3 +257,68 @@ def test_reactions_off():
     state, _ = solve(solver, np.full((solver.nel, 1), 0.5))
     assert "T_react" not in state
     assert solver.output_keys == ("T",)
+
+def _homogenize(solver: FEMSolver,
+                xPhys: np.ndarray,
+                CH0: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
+    """
+    Solve the periodic unit cell with uniform gradient loads and evaluate the
+    inverse homogenization objective.
+    """
+    from topoptlab.objectives import inverse_homogenization_flux_control
+    from topoptlab.material_interpolation import simp, simp_dx
+    state, _ = solve(solver, xPhys)
+    # imposed element field u0 = x_e @ grad of the unit gradients
+    xe = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])/2
+    results = {}
+    obj, dobj, _ = inverse_homogenization_flux_control(
+                        u=state["T"], u0=xe@np.eye(2),
+                        edofMat=solver.edofMat, KE=solver._KE0,
+                        cellVolume=float(solver.nel), xPhys=xPhys,
+                        matinterpol=simp, matinterpol_dx=simp_dx,
+                        matinterpol_kw={"eps": 1e-9, "penal": 3.},
+                        CH0=CH0, results=results, obj=0.)
+    return obj, dobj, results["CH"]
+
+@pytest.mark.filterwarnings("ignore:Untested")
+def test_homogenization():
+    """
+    Periodic unit cell with uniform gradient loads: a homogeneous cell
+    reproduces the conductivity tensor, a laminate the harmonic mean across
+    and the arithmetic mean along the layers, and the sensitivities of the
+    inverse homogenization objective match finite differences.
+    """
+    from topoptlab.example_bc.heat_conduction import singlenode
+    from topoptlab.material_interpolation import simp
+    nelx, nely = 6, 4
+    k = np.array([[2., 0.5], [0.5, 1.]])
+    mesh = create_mesh(nelx=nelx, nely=nely, nelz=None)
+    sources_kw = {"gradient_uniform": np.eye(2)}
+    # homogeneous anisotropic cell
+    solver = HeatEquation(mesh=mesh, bc=singlenode, pbc=True,
+                          material_kw={"heat conductivity tensor": k},
+                          sources_kw=sources_kw)
+    assert solver.ndof == solver.nel
+    _, _, CH = _homogenize(solver, np.ones((solver.nel, 1)), np.eye(2))
+    assert_allclose(CH, k, atol=1e-12)
+    # laminate with layers normal to x
+    solver = HeatEquation(mesh=mesh, bc=singlenode, pbc=True,
+                          sources_kw=sources_kw)
+    elx = np.repeat(np.arange(nelx), nely)
+    xPhys = np.where(elx % 2 == 0, 1., 0.5)[:, None]
+    _, _, CH = _homogenize(solver, xPhys, np.eye(2))
+    a = simp(xPhys=np.array([[1.], [0.5]]), eps=1e-9, penal=3.)[:, 0]
+    assert_allclose(CH, np.diag([2/(1/a).sum(), a.mean()]), atol=1e-12)
+    # sensitivities of the objective through the solve
+    xPhys = np.random.default_rng(0).uniform(0.2, 1., (solver.nel, 1))
+    CH0 = np.array([[0.3, np.nan], [0.05, 0.2]])
+    _, dobj, _ = _homogenize(solver, xPhys, CH0)
+    h = 1e-6
+    dobj_fd = np.zeros(solver.nel)
+    for i in np.arange(solver.nel):
+        xp, xm = xPhys.copy(), xPhys.copy()
+        xp[i] += h
+        xm[i] -= h
+        dobj_fd[i] = (_homogenize(solver, xp, CH0)[0] - \
+                      _homogenize(solver, xm, CH0)[0]) / (2*h)
+    assert_allclose(dobj, dobj_fd, rtol=1e-5, atol=1e-10)

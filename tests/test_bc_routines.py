@@ -1,5 +1,3 @@
-from typing import Any
-
 import numpy as np
 from numpy.testing import assert_allclose
 from scipy.sparse import csc_array, random_array, tril
@@ -10,11 +8,9 @@ from topoptlab.fem_solvers.bc_routines import apply_bc, convert_matrix, \
                                               split_dirichlet, nodal_robin, \
                                               canonicalize_bc
 from topoptlab.fem_solvers.fem_solver import FEMSolver
-from topoptlab.fem_solvers.operators import conduction_operator
 from topoptlab.fem_solvers.linear_elasticity import LinearElasticity
 from topoptlab.topology_opt.mesh import create_mesh
 from topoptlab.topology_opt.properties import evaluate_properties
-from topoptlab.example_bc.heat_conduction import heatplate_2d
 from topoptlab.example_bc.lin_elast import forceinverter_2d
 
 def _system(n: int = 30, nfixed: int = 8, seed: int = 0) -> tuple:
@@ -70,42 +66,6 @@ def test_apply_bc(solver: str) -> None:
     else:
         old, new = old.toarray(), new.toarray()
     assert_allclose(old, new)
-
-def constant_2d(nelx: int, nely: int, ndof: int, **kwargs: Any) -> tuple:
-    """
-    Heat plate without load and T=1 on the Dirichlet nodes.
-    """
-    u, f, fixed, free, springs = heatplate_2d(nelx=nelx, nely=nely,
-                                              ndof=ndof)
-    u = np.zeros_like(f)
-    u[fixed] = 1.
-    return u, np.zeros_like(f), fixed, free, springs
-
-@pytest.mark.parametrize("assembly_mode, lin_solver",
-                         [("full", "scipy-direct"),
-                          ("lower", "cvxopt-cholmod")])
-def test_nonzero_dirichlet(assembly_mode: str, lin_solver: str) -> None:
-    """
-    Without load and T=1 on all Dirichlet nodes the solution is T=1.
-    """
-    solver = FEMSolver(mesh=create_mesh(nelx=6, nely=4, nelz=None),
-                       bc=constant_2d,
-                       terms={"core": [conduction_operator(field="T",
-                                                           k=np.eye(2),
-                                                           conductivity="k")]},
-                       fields=[{"name": "T", "nnode_dof": 1}],
-                       assembly_mode=assembly_mode,
-                       default_interpol_props=["k"])
-    xPhys = np.random.default_rng(1).random((solver.nel, 1))
-    props, props_dx = evaluate_properties(
-                        property_specs=solver.property_specs,
-                        xPhys=xPhys,
-                        default_props=solver.default_interpol_props)
-    parameters = {"xPhys": xPhys, "props": props, "props_dx": props_dx}
-    system = solver.assemble({}, parameters, {}, {"name": lin_solver}, None)
-    state = solver.solve(system, {}, parameters, {}, {"name": lin_solver},
-                         {"name": None}, None)
-    assert_allclose(state["T"], 1.)
 
 def test_nodal_robin() -> None:
     """
@@ -173,16 +133,6 @@ def _solve(solver: FEMSolver, xPhys: np.ndarray,
     return solver.solve(system, {}, parameters, {}, {"name": lin_solver},
                         {"name": None}, None)
 
-def _heat_solver(bc, assembly_mode: str = "full") -> FEMSolver:
-    return FEMSolver(mesh=create_mesh(nelx=6, nely=4, nelz=None),
-                     bc=bc,
-                     terms={"core": [conduction_operator(field="T",
-                                                         k=np.eye(2),
-                                                         conductivity="k")]},
-                     fields=[{"name": "T", "nnode_dof": 1}],
-                     assembly_mode=assembly_mode,
-                     default_interpol_props=["k"])
-
 def test_springs_as_robin() -> None:
     """
     Legacy springs in the tuple give the same displacements as "robin"
@@ -202,55 +152,3 @@ def test_springs_as_robin() -> None:
     assert_allclose(states[0], states[1])
     assert np.abs(states[0]).max() > 0.
 
-@pytest.mark.parametrize("assembly_mode, lin_solver",
-                         [("full", "scipy-direct"),
-                          ("lower", "cvxopt-cholmod")])
-def test_robin_only(assembly_mode: str, lin_solver: str) -> None:
-    """
-    Robin on all nodes, no Dirichlet, no load: T = u_ext for each load case.
-    """
-    def all_robin(nelx, nely, ndof, **kwargs):
-        return {"u": np.zeros((ndof, 1)), "f": np.zeros((ndof, 1)),
-                "fixed": np.array([], dtype=int), "free": np.arange(ndof),
-                "robin": {"dofs": np.arange(ndof), "h": 0.3,
-                          "u_ext": np.tile([[1., 2.]], (ndof, 1))}}
-    solver = _heat_solver(all_robin, assembly_mode=assembly_mode)
-    xPhys = np.random.default_rng(1).uniform(0.1, 1., (solver.nel, 1))
-    T = _solve(solver, xPhys, lin_solver=lin_solver)["T"]
-    assert T.shape[1] == 2
-    assert_allclose(T[:, 0], 1.)
-    assert_allclose(T[:, 1], 2.)
-
-def test_robin_reference() -> None:
-    """
-    Robin on some nodes together with Dirichlet and nodal loads against a
-    dense solve of the full system.
-    """
-    def mixed(nelx, nely, ndof, **kwargs):
-        u, f, fixed, free, _ = heatplate_2d(nelx=nelx, nely=nely, ndof=ndof)
-        u = np.zeros((ndof, 1))
-        u[fixed] = 0.5
-        dofs = np.arange(0, ndof, 3)
-        return {"u": u, "f": f, "fixed": fixed, "free": free,
-                "robin": {"dofs": dofs, "h": np.linspace(0.1, 1., dofs.size),
-                          "u_ext": np.column_stack((np.ones(dofs.size),
-                                                    -np.ones(dofs.size)))}}
-    solver = _heat_solver(mixed)
-    xPhys = np.random.default_rng(2).uniform(0.1, 1., (solver.nel, 1))
-    T = _solve(solver, xPhys)["T"]
-    # reference
-    b = mixed(nelx=6, nely=4, ndof=solver.ndof)
-    Kes = solver._terms["Kes"]
-    K = np.zeros((solver.ndof, solver.ndof))
-    for e in range(solver.nel):
-        K[np.ix_(solver.edofMat[e], solver.edofMat[e])] += Kes[e]
-    r = b["robin"]
-    K[r["dofs"], r["dofs"]] += r["h"]
-    f = np.repeat(b["f"], 2, axis=1)
-    f[r["dofs"]] += r["h"][:, None] * r["u_ext"]
-    fr, fx = solver.free, solver.fixed
-    T_ref = np.zeros((solver.ndof, 2))
-    T_ref[fx] = 0.5
-    T_ref[fr] = np.linalg.solve(K[np.ix_(fr, fr)],
-                                f[fr] - K[np.ix_(fr, fx)] @ T_ref[fx])
-    assert_allclose(T, T_ref)

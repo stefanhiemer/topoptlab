@@ -33,8 +33,10 @@ and "func" returns the reference element contribution K_e0 of shape
 reference contributions). n_col is either 1 (same contribution for all load
 cases) or the number of load cases (one contribution per load case).
 If "scaling" is False, "func" is called each time with the additional
-keyword ``props`` (dict of the per-element property values of the roles of
-the operator) and returns the element contributions and their derivatives
+keywords ``props`` (dict of the per-element property values of the roles of
+the operator) and ``state`` (current iterate of the fields of the solver at
+the elements, ``{fieldname: np.ndarray of shape (nel,n_edof_field,n_rhs)}``;
+linear operators ignore it) and returns the element contributions and their derivatives
 with regard to each role, i. e. ``(Ke, {role: dKe})``.
 The interpolation of a role may depend on other material properties via
 ``"depends"`` (see topoptlab.topology_opt.properties.evaluate_properties).
@@ -54,7 +56,14 @@ with defaults by ``canonicalize_term``):
     "computed" : set, subset of {"design", "state", "load", "time"}. The
              term is re-evaluated only if one of them changed, otherwise it
              is cached. Empty set: computed once. Default {"design"} if the
-             term has material properties, else set().
+             term has material properties, else set(). "state" marks a
+             nonlinear term (type "matrix", single load case): "func" gets
+             the keywords ``state`` and ``linearization`` ("newton" or
+             "picard") and returns the tangent or secant together with the
+             internal force, i. e. ``(Ke0, fe0)`` if "scaling" (linear in
+             its property, K_e = p_e K_e0(u), f_e = p_e f_e0(u)) and
+             ``(Ke, fe, {role: dfe})`` otherwise, with fe of shape
+             (nel,n_edof_row) (see FEMSolver.collect_terms).
     "dt_order" : int, order of the time derivative the term multiplies
              (0 stiffness/conduction, 1 capacity/damping, 2 mass).
              Default 0.
@@ -63,8 +72,10 @@ from typing import Any
 
 import numpy as np
 
-from topoptlab.elements.poisson_2d import lk_poisson_aniso_2d
-from topoptlab.elements.poisson_3d import lk_poisson_aniso_3d
+from topoptlab.elements.poisson_2d import lk_poisson_aniso_2d,\
+                                       lf_gradflux_aniso_2d
+from topoptlab.elements.poisson_3d import lk_poisson_aniso_3d,\
+                                       lf_gradflux_aniso_3d
 from topoptlab.elements.mass_scalar_2d import lm_mass_2d
 from topoptlab.elements.mass_scalar_3d import lm_mass_3d
 from topoptlab.elements.linear_elasticity_2d import lk_linear_elast_aniso_2d,\
@@ -222,6 +233,91 @@ def source_operator(field: str,
             "kw": {"h": h},
             "props": {"source": source},
             "interpol": {"source": interpol},
+            "scaling": True}
+
+def gradient_vector(ndim: int,
+                    l: np.ndarray,
+                    k: np.ndarray,
+                    grad: np.ndarray,
+                    **kwargs: Any) -> np.ndarray:
+    """
+    Reference element load vectors of a prescribed uniform gradient of a
+    scalar field (e. g. temperature)
+
+        int grad(v) . k . grad0 dOmega
+
+    for bilinear quadrilateral / trilinear hexahedral elements. Scalar
+    equivalent of strain_vector.
+
+    Parameters
+    ----------
+    ndim : int
+        number of spatial dimensions.
+    l : np.ndarray, shape (ndim)
+        side lengths of element.
+    k : np.ndarray, shape (ndim,ndim)
+        reference conductivity tensor.
+    grad : np.ndarray, shape (ndim) or (ndim,n_lc)
+        uniform gradient, one column per load case.
+
+    Returns
+    -------
+    fe0 : np.ndarray, shape (1,n_edof,n_lc)
+        reference element vectors.
+
+    """
+    if grad.ndim == 1:
+        grad = grad[:, None]
+    if ndim == 2:
+        lf_gradflux = lf_gradflux_aniso_2d
+    elif ndim == 3:
+        lf_gradflux = lf_gradflux_aniso_3d
+    else:
+        raise NotImplementedError("Gradient operator only for ndim 2 and 3.")
+    return np.concatenate([lf_gradflux(grad=grad[:, i], k=k, l=l) \
+                           for i in np.arange(grad.shape[1])], axis=1)[None]
+
+def gradient_operator(field: str,
+                      k: np.ndarray,
+                      grad: np.ndarray,
+                      conductivity: str = "k",
+                      interpol: None | dict = None) -> dict:
+    """
+    Load due to a prescribed uniform gradient of a scalar field (e. g.
+    temperature). Scales with the conductivity. Scalar equivalent of
+    strain_operator, used e. g. for homogenization.
+
+    Parameters
+    ----------
+    field : str
+        name of the scalar field.
+    k : np.ndarray, shape (ndim,ndim)
+        reference conductivity tensor.
+    grad : np.ndarray, shape (ndim) or (ndim,n_lc)
+        uniform gradient, one column per load case.
+    conductivity : str
+        global name of the property that scales the conductivity.
+    interpol : None or dict
+        default interpolation of the conductivity. If None, SIMP with
+        eps=1e-9 and penal=3.
+
+    Returns
+    -------
+    operator : dict
+        operator dictionary (see module docstring).
+
+    """
+    if interpol is None:
+        interpol = {"func": simp, "func_dx": simp_dx,
+                    "eps": 1e-9, "penal": 3.}
+    return {"name": "gradient",
+            "type": "rhs",
+            "row": field,
+            "col": None,
+            "func": gradient_vector,
+            "kw": {"k": k, "grad": grad},
+            "props": {"conductivity": conductivity},
+            "interpol": {"conductivity": interpol},
             "scaling": True}
 
 def mass_matrix(ndim: int,

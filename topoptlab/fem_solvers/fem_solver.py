@@ -6,7 +6,6 @@ import numpy as np
 
 from topoptlab.problem_solver import ProblemSolver
 from topoptlab.fem_solvers.discretization import (element_size,
-                                                  create_field_space,
                                                   create_dof_layout,
                                                   join_fields,
                                                   split_fields,
@@ -30,8 +29,9 @@ class FEMSolver(ProblemSolver):
 
     Set up once:
 
-    - discretization (``setup_discretization``): field space per field,
-      DOF layout of all fields, assembly structure (see
+    - discretization (``setup_discretization``): indexing created by the
+      solver (``_create_indexing``: edofMat per field, matrix indices per
+      block), DOF layout of all fields, assembly structure (see
       topoptlab.fem_solvers.discretization);
     - boundary conditions (``setup_bc``): static constraint structure
       (Dirichlet partition) plus boundary condition terms;
@@ -41,15 +41,25 @@ class FEMSolver(ProblemSolver):
     Pipeline per evaluation:
 
     1. ``collect_terms``: evaluate the terms of all categories (cached
-       according to their "computed" key),
-    2. ``assemble_system``: scatter into the global matrix and right hand
-       side,
+       according to their "computed" key) at the current iterate ``u``,
+    2. ``assemble_system``: scatter into the global matrix (tangent or
+       secant), the external loads and the internal forces,
     3. ``apply_constraints``: split into free and Dirichlet blocks,
-    4. ``solve_discrete_system``: solve (so far stationary and linear),
+    4. ``solve_discrete_system``: solve (so far stationary). Linear problems
+       take one linearized step, nonlinear problems (a term has "state" in
+       its "computed" set) iterate with ``_nonlinear_solve``,
     5. ``derived_quantities``: e. g. reactions.
 
     ``assemble`` runs 1-3, ``solve`` runs 4-5 (the ProblemSolver
     interface). ``adjoint`` and ``sensitivity`` reuse the evaluated terms.
+    Solvers with special iteration schemes override
+    ``solve_discrete_system`` and use stages 1-3, ``_linearized_step`` and
+    ``_nonlinear_solve`` as building blocks.
+
+    All terms are written in residual form R(u) = f_int(u) - f_ext = 0. For
+    linear terms f_int = K_e u_e, nonlinear terms return their internal force
+    together with the tangent (linearization "newton") or the secant
+    (linearization "picard"), see topoptlab.fem_solvers.operators.
 
     Terms are given as one list per category (e. g. "core", "source",
     "boundary", "constraint"); the categories are defined by the physics of
@@ -129,12 +139,16 @@ class FEMSolver(ProblemSolver):
         #
         logger = logger or EmptyLogger()
         #
-        self.fields = [{"order": 1, **field} for field in fields]
+        self.fields = [{"order": 1,
+                        "element": "lagrange", **field} \
+                       for field in fields]
         self.fieldnames = [field["name"] for field in self.fields]
         self.fieldname = self.fieldnames[0]
+        #
         self.mesh = mesh
         self.ndim = mesh["ndim"]
         self.assembly_mode = assembly_mode
+        #
         self.calculate_reactions = calculate_reactions
         self.default_interpol_props = default_interpol_props
         self.terms = {category: [canonicalize_term(term) for term in term_list] \
@@ -154,6 +168,12 @@ class FEMSolver(ProblemSolver):
         self.setup_bc(bc=bc)
         self.setup_terms(interpol_kw=interpol_kw)
         self.log_operators(logger=logger)
+        # one tangent per load case would be needed
+        self.nonlinear = any("state" in term["computed"] \
+                             for _, _, term in self._iter_terms())
+        if self.nonlinear and self.n_rhs != 1:
+            raise NotImplementedError("Nonlinear terms only for a single load "
+                                      "case.")
         # 
         self._evaluated = {}
         self._terms = {}
@@ -175,6 +195,42 @@ class FEMSolver(ProblemSolver):
                     yield category, i, term
         return
 
+    def _create_indexing(self) -> dict:
+        """
+        Create the element degree of freedom matrices of the fields of this
+        solver (one separate array per field, field-local numbering) and the
+        matrix indices of the blocks (row field, column field) of the system
+        matrix. Implemented by each solver.
+
+        Returns
+        -------
+        indexing : dict
+            ``{"edofMats": {fieldname: np.ndarray of shape (nel,n_edof)},
+            "indices": {(rowfield, colfield): (iK, jK)}}`` with field-local
+            matrix indices (see topoptlab.fem.create_matrixinds).
+        """
+        raise NotImplementedError
+
+    def _compare_indexing(self, other: "FEMSolver") -> None:
+        """
+        Compare the indexing of this solver with that of another solver.
+        The description of an edofMat is built from the field (element
+        family "element", "order", "nnode_dof") and the mesh (cell type).
+        Identical edofMats are not built again; instead this solver keeps a
+        reference to the array of the other solver (no copy, so shared
+        arrays must never be modified in place).
+
+        Parameters
+        ----------
+        other : FEMSolver
+            solver whose indexing was created before.
+
+        Returns
+        -------
+        None
+        """
+        raise NotImplementedError
+
     def apply_constraints(self,
                           system: dict,
                           evaluated: dict,
@@ -186,8 +242,7 @@ class FEMSolver(ProblemSolver):
         Parameters
         ----------
         system : dict
-            ``{"K": global matrix, "f": global rhs}`` from
-            ``assemble_system``.
+            ``{"K", "f", "f_int"}`` from ``assemble_system``.
         evaluated : dict
             evaluated terms from ``collect_terms``.
         lin_solver_kw : dict
@@ -196,9 +251,9 @@ class FEMSolver(ProblemSolver):
         Returns
         -------
         system : dict
-            ``{"K": K_ff (linear solver format), "K_fd", "K_df", "K_dd"
-            (scipy, "K_df"/"K_dd" None unless reactions are calculated),
-            "f": rhs of all dofs, "u_d": Dirichlet values shape
+            ``{"K": K_ff (linear solver format), "K_fd" (scipy), "f":
+            external loads of all dofs, "f_int": internal forces of all dofs
+            at the current iterate, "u_d": Dirichlet values shape
             (nfixed,n_rhs)}``. See ``split_dirichlet``.
 
         """
@@ -210,17 +265,14 @@ class FEMSolver(ProblemSolver):
         blocks = split_dirichlet(K=system["K"],
                                  free=self.free,
                                  fixed=self.fixed,
-                                 blocks=("ff", "fd", "df", "dd") \
-                                        if self.calculate_reactions \
-                                        else ("ff", "fd"),
+                                 blocks=("ff", "fd"),
                                  storage=self.assembly_mode)
         #
         return {"K": convert_matrix(K=blocks["ff"],
                                     solver=lin_solver_kw["name"]),
                 "K_fd": blocks["fd"],
-                "K_df": blocks.get("df"),
-                "K_dd": blocks.get("dd"),
                 "f": system["f"],
+                "f_int": system["f_int"],
                 "u_d": u[self.fixed]}
 
     def assemble(self,
@@ -254,7 +306,7 @@ class FEMSolver(ProblemSolver):
             see ``apply_constraints``.
 
         """
-        evaluated = self.collect_terms(state=state, 
+        evaluated = self.collect_terms(state=state,
                                        parameters=parameters)
         system = self.assemble_system(evaluated=evaluated,
                                       lin_solver_kw=lin_solver_kw)
@@ -267,7 +319,8 @@ class FEMSolver(ProblemSolver):
                         lin_solver_kw: dict) -> dict:
         """
         Pipeline stage 2: scatter the evaluated element and nodal terms into
-        the global matrix and right hand side. Dirichlet terms are handled
+        the global matrix (tangent or secant), the external loads and the
+        internal forces at the current iterate. Dirichlet terms are handled
         by ``apply_constraints``.
 
         Parameters
@@ -281,9 +334,14 @@ class FEMSolver(ProblemSolver):
         -------
         system : dict
             ``{"K": scipy.sparse.csc_array (ndof,ndof), "f": np.ndarray
-            (ndof,n_rhs)}`` (global numbering, no constraints applied).
+            (ndof,n_rhs) external loads, "f_int": np.ndarray (ndof,n_rhs)
+            internal forces}`` (global numbering, no constraints applied).
+            The residual is R = f_int - f.
 
         """
+        # TODO(irregular): one n_edof for all elements, i. e. one element type
+        # for the whole mesh. Meshes with different element types need one
+        # Kes array (and edofMat) per element type.
         n_edof = self.edofMat.shape[1]
         Kes = np.zeros((self.nel, n_edof, n_edof))
         f = np.zeros((self.ndof, self.n_rhs))
@@ -316,60 +374,119 @@ class FEMSolver(ProblemSolver):
                 if nodal_dofs else None
         K = assemble_global_matrix(structure=self.assembly,
                                    Kes=Kes,
+                                   eslices=self._eslices,
                                    solver=lin_solver_kw["name"],
                                    nodal=nodal)
         return {"K": K,
-                "f": f}
+                "f": f,
+                "f_int": self.internal_force(evaluated=evaluated)}
 
     def collect_terms(self,
                       state: dict = {},
                       parameters: dict = {},
-                      changed: frozenset = ALL_CHANGES) -> dict:
+                      changed: frozenset = ALL_CHANGES,
+                      linearization: str = "newton") -> dict:
         """
-        Pipeline stage 1: evaluate all terms. A term is re-evaluated if it
-        has not been evaluated yet or if its "computed" set intersects
-        ``changed``; otherwise the cached evaluation is reused.
+        Pipeline stage 1: evaluate all terms at the current iterate
+        ``self.u``. A term is re-evaluated if it has not been evaluated yet
+        or if its "computed" set intersects ``changed``; otherwise the cached
+        evaluation is reused.
+
+        Element terms that are not plain scaling terms get the iterate at the
+        elements as keyword ``state``: ``{fieldname: np.ndarray of shape
+        (nel,n_edof_field,n_rhs)}``. Nonlinear terms ("state" in "computed")
+        additionally get ``linearization`` and return
+
+        - scaling (linear in their property, K_e = p_e K_e0(u),
+          f_e = p_e f_e0(u)): ``(Ke0, fe0)``,
+        - otherwise: ``(Ke, fe, {role: dfe/dp})``
+
+        with Ke of shape (nel,n_edof_row,n_edof_col) the tangent ("newton")
+        or the secant ("picard") and fe of shape (nel,n_edof_row) the
+        internal force.
 
         Parameters
         ----------
         state : dict
-            fields.
+            fields. Reserved for fields of other solvers (coupling terms),
+            not yet used. The fields of this solver are taken from ``self.u``.
         parameters : dict
             design variables / problem parameters. Must contain "props".
         changed : frozenset
             what changed since the last evaluation, subset of {"design",
             "state", "load", "time"}. Default: everything.
+        linearization : str
+            "newton" or "picard", passed to the nonlinear terms.
 
         Returns
         -------
         evaluated : dict
-            ``{(category, index): {"values": ..., "dvalues": None or
-            {role: ...}}}``. Element terms: values of shape
-            (nel,n_edof_row,n_edof_col) or (nel,n_edof_row,n_col), nodal and
-            Dirichlet terms: their "values".
+            ``{(category, index): {"values": ..., "fint": None or
+            np.ndarray, "dvalues": None or {role: ...}}}``. Element terms:
+            values of shape (nel,n_edof_row,n_edof_col) or
+            (nel,n_edof_row,n_col), "fint" the internal force of nonlinear
+            terms of shape (nel,n_edof_row,1) (None for linear terms, their
+            internal force is K_e u_e), "dvalues" the derivatives of the
+            element contribution (linear non-scaling terms) or of the
+            internal force (nonlinear terms) with regard to the property of
+            each role. Nodal and Dirichlet terms: their "values".
 
         """
+        # iterate at the elements, gathered only if needed
+        u_el = None
         for category, i, term in self._iter_terms():
             key = (category, i)
             if key in self._evaluated and not term["computed"] & changed:
                 continue
+            nonlinear = "state" in term["computed"]
+            if term["kind"] == "element" and \
+               (nonlinear or not term["scaling"]) and u_el is None:
+                u_el = {name: u[self.edofMats[name]] \
+                        for name, u in self.split(self.u).items()}
             if term["kind"] != "element":
-                self._evaluated[key] = {"values": term["values"],
-                                        "dvalues": None}
-            elif term["scaling"]:
+                evaluated = {"values": term["values"],
+                             "fint": None,
+                             "dvalues": None}
+            elif term["scaling"] and not nonlinear:
                 # one property per scaling term
                 name = list(term["props"].values())[0]
-                self._evaluated[key] = {"values": parameters["props"][name][:, 0, None, None] \
-                                                  * self._ref[key],
-                                        "dvalues": None}
+                evaluated = {"values": parameters["props"][name][:, 0, None, None] \
+                                       * self._ref[key],
+                             "fint": None,
+                             "dvalues": None}
+            elif term["scaling"]:
+                (role, name), = term["props"].items()
+                Ke0, fe0 = term["func"](ndim=self.ndim,
+                                        l=self.l,
+                                        state=u_el,
+                                        linearization=linearization,
+                                        **term["kw"])
+                p = parameters["props"][name][:, 0]
+                evaluated = {"values": p[:, None, None] * Ke0,
+                             "fint": p[:, None, None] * fe0[:, :, None],
+                             "dvalues": {role: fe0}}
+            elif nonlinear:
+                Ke, fe, dfe = term["func"](ndim=self.ndim,
+                                           l=self.l,
+                                           props={role: parameters["props"][name] \
+                                                  for role, name in term["props"].items()},
+                                           state=u_el,
+                                           linearization=linearization,
+                                           **term["kw"])
+                evaluated = {"values": Ke,
+                             "fint": fe[:, :, None],
+                             "dvalues": dfe}
             else:
                 values, dvalues = term["func"](ndim=self.ndim,
                                                l=self.l,
                                                props={role: parameters["props"][name] \
                                                       for role, name in term["props"].items()},
+                                               state=u_el,
                                                **term["kw"])
-                self._evaluated[key] = {"values": values,
-                                        "dvalues": dvalues}
+                evaluated = {"values": values,
+                             "fint": None,
+                             "dvalues": dvalues}
+            self._evaluated[key] = evaluated
         return self._evaluated
 
     @property
@@ -384,12 +501,14 @@ class FEMSolver(ProblemSolver):
         """
         Pipeline stage 5: quantities derived from the solution. So far the
         reactions at the Dirichlet degrees of freedom (if
-        ``calculate_reactions``).
+        ``calculate_reactions``)
+
+            r_d = R_d(u) = f_int,d(u) - f_d .
 
         Parameters
         ----------
         system : dict
-            system from ``assemble``.
+            system from ``solve_discrete_system``.
 
         Returns
         -------
@@ -401,11 +520,50 @@ class FEMSolver(ProblemSolver):
         if not self.calculate_reactions:
             return {}
         reactions = np.zeros_like(self.u)
-        reactions[self.fixed] = system["K_df"] @ self.u[self.free] + \
-                                system["K_dd"] @ self.u[self.fixed] - \
+        reactions[self.fixed] = self.internal_force(self._evaluated)[self.fixed] - \
                                 system["f"][self.fixed]
         return {f"{name}_react": r \
                 for name, r in self.split(reactions).items()}
+
+    def internal_force(self, evaluated: dict) -> np.ndarray:
+        """
+        Internal forces f_int(u) at the current iterate ``self.u``: K_e u_e
+        for linear element terms, the returned internal force for nonlinear
+        element terms and h u for nodal matrix terms (Robin).
+
+        Parameters
+        ----------
+        evaluated : dict
+            evaluated terms from ``collect_terms``. The internal forces of
+            nonlinear terms are those of the iterate they were evaluated at.
+
+        Returns
+        -------
+        f_int : np.ndarray, shape (ndof,n_rhs)
+            internal forces (global numbering).
+
+        """
+        u_el = self.u[self.edofMat]
+        fint_el = np.zeros(u_el.shape)
+        f_int = np.zeros(self.u.shape)
+        for category, i, term in self._iter_terms(kinds=("element", "nodal")):
+            if term["type"] != "matrix":
+                continue
+            ev = evaluated[(category, i)]
+            if term["kind"] == "nodal":
+                np.add.at(f_int, term["dofs"],
+                          ev["values"][:, None] * self.u[term["dofs"]])
+                continue
+            rows = self._eslices[term["row"]]
+            if ev["fint"] is None:
+                fint_el[:, rows] += ev["values"] @ u_el[:, self._eslices[term["col"]]]
+            else:
+                fint_el[:, rows] += ev["fint"]
+        for j in np.arange(self.u.shape[1]):
+            f_int[:, j] += np.bincount(self.edofMat.ravel(),
+                                       weights=fint_el[:, :, j].ravel(),
+                                       minlength=self.ndof)
+        return f_int
 
     def join(self, fields: dict) -> np.ndarray:
         """
@@ -472,10 +630,12 @@ class FEMSolver(ProblemSolver):
                     logger: None | BaseLogger = None,
                     ) -> dict:
         """
-        Sensitivities of L = obj + lambda^T R with R = K u - f with regard to
-        the material properties and by the chain rule to xPhys. Each column
-        (load case) of the fields is paired with the same column of the
-        adjoint. Only element terms depend on material properties so far.
+        Sensitivities of L = obj + lambda^T R with R = f_int(u) - f with
+        regard to the material properties and by the chain rule to xPhys.
+        Each column (load case) of the fields is paired with the same column
+        of the adjoint. Only element terms depend on material properties so
+        far. For linear terms dR/dp = dK/dp u - df/dp, for nonlinear terms
+        dR/dp = df_int/dp (evaluated at the converged state).
 
         Parameters
         ----------
@@ -508,6 +668,11 @@ class FEMSolver(ProblemSolver):
         for category, i, term in self._iter_terms(kinds=("element",)):
             rows = self._eslices[term["row"]]
             for role, name in term["props"].items():
+                if "state" in term["computed"]:
+                    # derivative of the internal force, single load case
+                    dfe = self._evaluated[(category, i)]["dvalues"][role]
+                    dL_dprops[name][:, 0] += (adj_el[:, rows, 0] * dfe).sum(axis=1)
+                    continue
                 if term["scaling"]:
                     dcontr = self._ref[(category, i)]
                 else:
@@ -573,9 +738,9 @@ class FEMSolver(ProblemSolver):
 
     def setup_discretization(self) -> None:
         """
-        Create the discretization chunks for the mesh in ``self.mesh``:
-        field space per field, DOF layout of all fields and assembly
-        structure (see topoptlab.fem_solvers.discretization).
+        Create the discretization for the mesh in ``self.mesh``: indexing of
+        the solver (``_create_indexing``), DOF layout of all fields and
+        assembly structure (see topoptlab.fem_solvers.discretization).
 
         Returns
         -------
@@ -587,18 +752,16 @@ class FEMSolver(ProblemSolver):
         self.nelz = self.mesh["nelz"]
         self.nel = self.mesh["n_el"]
         self.l = element_size(self.mesh)
-        self.spaces = {field["name"]: create_field_space(mesh=self.mesh,
-                                                         nnode_dof=field["nnode_dof"],
-                                                         order=field["order"]) \
-                       for field in self.fields}
-        self.layout = create_dof_layout(self.spaces)
+        indexing = self._create_indexing()
+        self.edofMats = indexing["edofMats"]
+        self.layout = create_dof_layout(self.edofMats)
         self.ndof = self.layout["ndof"]
         self.field_ndof = self.layout["field_ndof"]
         self.edofMat = self.layout["edofMat"]
         self._dslices = self.layout["dslices"]
         self._eslices = self.layout["eslices"]
-        self.assembly = create_assembly_structure(edofMat=self.edofMat,
-                                                  ndof=self.ndof,
+        self.assembly = create_assembly_structure(indices=indexing["indices"],
+                                                  layout=self.layout,
                                                   mode=self.assembly_mode)
         return
 
@@ -622,10 +785,11 @@ class FEMSolver(ProblemSolver):
         self._ref = {(category, i): term["func"](ndim=self.ndim, l=self.l,
                                                  **term["kw"]) \
                      for category, i, term in self._iter_terms(kinds=("element",)) \
-                     if term["scaling"]}
+                     if term["scaling"] and "state" not in term["computed"]}
         self._KE0 = None
         for category, i, term in self._iter_terms(kinds=("element",)):
             if term["type"] == "matrix" and term["scaling"] and \
+               "state" not in term["computed"] and \
                self.default_interpol_props[0] in term["props"].values():
                 self._KE0 = self._ref[(category, i)][0]
                 break
@@ -675,28 +839,47 @@ class FEMSolver(ProblemSolver):
             field plus the derived quantities (see ``derived_quantities``).
 
         """
-        self.solve_discrete_system(system=system,
-                                   lin_solver_kw=lin_solver_kw,
-                                   preconditioner_kw=preconditioner_kw,
-                                   logger=logger)
+        system = self.solve_discrete_system(system=system,
+                                            state=state,
+                                            parameters=parameters,
+                                            solver_kw=solver_kw,
+                                            lin_solver_kw=lin_solver_kw,
+                                            preconditioner_kw=preconditioner_kw,
+                                            logger=logger)
         fields = self.split(self.u)
         fields.update(self.derived_quantities(system=system))
         return fields
 
     def solve_discrete_system(self,
                               system: dict,
+                              state: dict,
+                              parameters: dict,
+                              solver_kw: dict,
                               lin_solver_kw: dict,
                               preconditioner_kw: dict,
-                              logger: None | BaseLogger = None) -> None:
+                              logger: None | BaseLogger = None) -> dict:
         """
-        Pipeline stage 4: solve K_ff u_f = f_f - K_fd u_d for the free
-        degrees of freedom, set u_d and cache the factorization for the
-        adjoint. So far stationary and linear.
+        Pipeline stage 4: solve the discrete system for ``self.u`` and store
+        the system of the solution (tangent at convergence) in
+        ``self._system`` for the adjoint. Linear problems take one
+        linearized step from the current iterate, nonlinear problems iterate
+        with ``_nonlinear_solve``. So far stationary.
+
+        Override this method for special iteration schemes and use the
+        pipeline stages 1-3, ``_linearized_step`` and ``_nonlinear_solve``.
 
         Parameters
         ----------
         system : dict
-            system from ``assemble``.
+            system from ``assemble``. Ignored by nonlinear problems that
+            assemble at each iterate.
+        state : dict
+            fields.
+        parameters : dict
+            design variables / problem parameters. Must contain "props".
+        solver_kw : dict
+            solver settings, nonlinear iteration settings in
+            ``solver_kw["nonlinear"]`` (see ``_nonlinear_solve``).
         lin_solver_kw : dict
             linear solver settings. Must contain "name".
         preconditioner_kw : dict
@@ -706,15 +889,65 @@ class FEMSolver(ProblemSolver):
 
         Returns
         -------
-        None
+        system : dict
+            system of the solution (see ``apply_constraints``).
+
+        """
+        if self.nonlinear:
+            system = self._nonlinear_solve(state=state,
+                                           parameters=parameters,
+                                           solver_kw=solver_kw,
+                                           lin_solver_kw=lin_solver_kw,
+                                           preconditioner_kw=preconditioner_kw,
+                                           logger=logger)
+        else:
+            self.u += self._linearized_step(system=system,
+                                            lin_solver_kw=lin_solver_kw,
+                                            preconditioner_kw=preconditioner_kw,
+                                            logger=logger)
+        self._system = system
+        return system
+
+    def _linearized_step(self,
+                         system: dict,
+                         lin_solver_kw: dict,
+                         preconditioner_kw: dict,
+                         logger: None | BaseLogger = None) -> np.ndarray:
+        """
+        One linearized step du from the current iterate u
+
+            K_ff du_f = -R_f - K_fd du_d ,   du_d = u_d - u[fixed]
+
+        with R = f_int - f and K the tangent (Newton) or the secant (Picard),
+        depending on the linearization the system was assembled with. For a
+        linear problem u + du is the solution. Caches the factorization and
+        the preconditioner for the adjoint.
+
+        Parameters
+        ----------
+        system : dict
+            system at the current iterate (see ``apply_constraints``).
+        lin_solver_kw : dict
+            linear solver settings. Must contain "name".
+        preconditioner_kw : dict
+            preconditioner settings. Must contain "name".
+        logger : None or BaseLogger
+            logger.
+
+        Returns
+        -------
+        du : np.ndarray, shape (ndof,n_rhs)
+            increment of all degrees of freedom.
 
         """
         logger = logger or EmptyLogger()
-        self.u[self.fixed] = system["u_d"]
-        self.u[self.free, :], self._fact, self._precond = solve_lin(
+        du = np.zeros(self.u.shape)
+        du[self.fixed] = system["u_d"] - self.u[self.fixed]
+        R_f = system["f_int"][self.free] - system["f"][self.free]
+        du[self.free], self._fact, self._precond = solve_lin(
             K=system["K"],
-            rhs=system["f"][self.free] - system["K_fd"] @ system["u_d"],
-            rhs0=self.u[self.free, :],
+            rhs=-R_f - system["K_fd"] @ du[self.fixed],
+            rhs0=np.zeros(R_f.shape),
             solver=lin_solver_kw["name"],
             solver_kw={k: v for k, v in lin_solver_kw.items() if k != "name"},
             factorization=self._fact,
@@ -723,8 +956,103 @@ class FEMSolver(ProblemSolver):
                                if k != "name"},
             P=self._precond,
             logger=logger)
-        self._system = system
-        return
+        return du
+
+    def _nonlinear_solve(self,
+                         state: dict,
+                         parameters: dict,
+                         solver_kw: dict,
+                         lin_solver_kw: dict,
+                         preconditioner_kw: dict,
+                         logger: None | BaseLogger = None) -> dict:
+        """
+        Iterate u_{k+1} = u_k + relax du_k with linearized steps (see
+        ``_linearized_step``) until the residual of the free degrees of
+        freedom is small and the Dirichlet values are reached. Each iteration
+        re-evaluates the state dependent terms and assembles at the current
+        iterate. The linearization starts with Picard and switches to Newton
+        after "newton_after_iter" iterations or once the relative residual
+        drops below "newton_after_tol" (both 0 by default, i. e. Newton
+        only). If the last iteration was not a Newton iteration, the tangent
+        is assembled at the solution for the adjoint.
+
+        Parameters
+        ----------
+        state : dict
+            fields.
+        parameters : dict
+            design variables / problem parameters. Must contain "props".
+        solver_kw : dict
+            solver settings. ``solver_kw["nonlinear"]`` may contain
+            "max_iter" (25), "atol" (1e-10), "rtol" (1e-8) for the criterion
+            ||R_f|| <= atol + rtol ||R_f,0||, "relax" (1.),
+            "newton_after_iter" (0) and "newton_after_tol" (0.).
+        lin_solver_kw : dict
+            linear solver settings. Must contain "name".
+        preconditioner_kw : dict
+            preconditioner settings. Must contain "name".
+        logger : None or BaseLogger
+            logger.
+
+        Returns
+        -------
+        system : dict
+            system at the solution assembled with the tangent (see
+            ``apply_constraints``).
+
+        """
+        logger = logger or EmptyLogger()
+        kw = {"max_iter": 25, "atol": 1e-10, "rtol": 1e-8, "relax": 1.,
+              "newton_after_iter": 0, "newton_after_tol": 0.,
+              **solver_kw.get("nonlinear", {})}
+        linearization = "newton" if kw["newton_after_iter"] <= 0 else "picard"
+        res0 = None
+        for k in np.arange(kw["max_iter"] + 1):
+            evaluated = self.collect_terms(state=state,
+                                           parameters=parameters,
+                                           changed=frozenset({"state"}),
+                                           linearization=linearization)
+            system = self.assemble_system(evaluated=evaluated,
+                                          lin_solver_kw=lin_solver_kw)
+            system = self.apply_constraints(system=system,
+                                            evaluated=evaluated,
+                                            lin_solver_kw=lin_solver_kw)
+            # convergence check
+            res = np.linalg.norm(system["f_int"][self.free] - \
+                                 system["f"][self.free])
+            res0 = res if res0 is None else res0
+            logger.debug(f"nonlinear iteration {k} ({linearization}): "
+                         f"|R_f| = {res:.6e}")
+            if res <= kw["atol"] + kw["rtol"] * res0 and \
+               np.array_equal(system["u_d"], self.u[self.fixed]):
+                break
+            if k == kw["max_iter"]:
+                logger.warning(f"nonlinear iteration did not converge after "
+                               f"{k} iterations: |R_f| = {res:.6e}")
+                break
+            # switch to newton
+            if linearization == "picard" and \
+               (k + 1 >= kw["newton_after_iter"] or \
+                res <= kw["newton_after_tol"] * res0):
+                linearization = "newton"
+            du = self._linearized_step(system=system,
+                                       lin_solver_kw=lin_solver_kw,
+                                       preconditioner_kw=preconditioner_kw,
+                                       logger=logger)
+            du[self.free] *= kw["relax"]
+            self.u += du
+        # tangent at the solution for the adjoint
+        if linearization != "newton":
+            evaluated = self.collect_terms(state=state,
+                                           parameters=parameters,
+                                           changed=frozenset({"state"}),
+                                           linearization="newton")
+            system = self.apply_constraints(
+                         system=self.assemble_system(evaluated=evaluated,
+                                                     lin_solver_kw=lin_solver_kw),
+                         evaluated=evaluated,
+                         lin_solver_kw=lin_solver_kw)
+        return system
 
     def split(self, u: np.ndarray) -> dict:
         """
@@ -743,8 +1071,10 @@ class FEMSolver(ProblemSolver):
                 logger: None | BaseLogger = None,
                 ) -> dict:
         """
-        Solve the adjoint problem K^T lambda = rhs with the factorization of
-        the forward solve.
+        Solve the adjoint problem K^T lambda = rhs with the matrix of the
+        solution (for nonlinear problems the tangent at convergence) and the
+        factorization of the forward solve. In assembly mode "lower" K is
+        symmetric, in mode "full" it is transposed.
 
         Parameters
         ----------
@@ -774,7 +1104,8 @@ class FEMSolver(ProblemSolver):
         logger = logger or EmptyLogger()
         adj = np.zeros_like(rhs)
         adj[self.free, :], _, _ = solve_lin(
-            K=self._system["K"],
+            K=self._system["K"].T if self.assembly_mode == "full" \
+              else self._system["K"],
             rhs=rhs[self.free, :],
             rhs0=None,
             solver=lin_solver_kw["name"],

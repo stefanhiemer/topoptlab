@@ -57,6 +57,7 @@ class DensityFilter(TOFilter):
                  el_flags_policy: None | dict = None,
                  l: np.ndarray = np.array([1., 1.]),
                  kernel_fn: Callable = hat_kernel,
+                 pbc: bool | list | np.ndarray = False,
                  **kwargs: Any) -> None:
         """
         Initialize filter and construct the filter if necessary
@@ -91,6 +92,9 @@ class DensityFilter(TOFilter):
         kernel_fn : callable
             weighting kernel passed to the underlying filter assembly.
             Defaults to hat_kernel.
+        pbc : bool, list or np.ndarray
+            flag for periodic boundary conditions. So far only for
+            filter_mode "matrix".
 
         Returns
         -------
@@ -100,6 +104,8 @@ class DensityFilter(TOFilter):
         if el_flags_policy is not None and el_flags_policy["neglect_in_filter"] and \
                 filter_mode != "matrix":
             raise NotImplementedError("neglect_in_filter is only supported for filter_mode='matrix'.")
+        if np.any(pbc) and filter_mode != "matrix":
+            raise NotImplementedError("pbc is only supported for filter_mode='matrix'.")
         if filter_mode == "matrix":
             self.filter = MatrixFilter(nelx=nelx,
                                        nely=nely,
@@ -108,7 +114,8 @@ class DensityFilter(TOFilter):
                                        nelz=nelz,
                                        el_flags=el_flags,
                                        el_flags_policy=el_flags_policy,
-                                       kernel_fn=kernel_fn)
+                                       kernel_fn=kernel_fn,
+                                       pbc=pbc)
         elif filter_mode == "helmholtz":
             self.filter = HelmholtzFilter(nelx=nelx,
                                           nely=nely,

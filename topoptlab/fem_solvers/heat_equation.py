@@ -6,7 +6,13 @@ from collections.abc import Callable
 import numpy as np
 
 from topoptlab.fem_solvers.fem_solver import FEMSolver
-from topoptlab.fem_solvers.operators import conduction_operator, source_operator
+from topoptlab.fem import create_matrixinds
+from topoptlab.elements.bilinear_quadrilateral import create_edofMat as create_edofMat2d
+from topoptlab.elements.trilinear_hexahedron import create_edofMat as create_edofMat3d
+from topoptlab.elements.bilinear_quadrilateral import apply_pbc as apply_pbc2d
+from topoptlab.elements.trilinear_hexahedron import apply_pbc as apply_pbc3d
+from topoptlab.fem_solvers.operators import conduction_operator, source_operator,\
+                                         gradient_operator
 from topoptlab.log_utils import BaseLogger, EmptyLogger, log_material_properties
 from topoptlab.material_tensors import isotropic, orthotropic
 from topoptlab.utils import identity
@@ -39,10 +45,19 @@ class HeatEquation(FEMSolver):
         convection by a given velocity field. Not yet implemented.
     viscous_heating : bool
         frictional heating τ : ε. Not yet implemented.
-    volumetric_source : bool
-        activates a volumetric heat source with the strength
-        ``"heat source"`` in ``material_kw``. The source is scaled by the
-        material property ``source_name``.
+    sources_kw : dict
+        optional keys:
+          - ``"volumetric"``: float. Strength of a constant volumetric heat
+            source. Scales with the property ``source_name``.
+          - ``"gradient_uniform"``: np.ndarray, shape (ndim) or
+            (ndim, n_lc). Prescribed uniform temperature gradient, one column
+            per load case (e. g. for homogenization). Scales with the
+            conductivity.
+    pbc : bool or tuple of bool
+        periodic boundary conditions per spatial direction (a single bool
+        applies to all directions). Implemented by re-labelling the degrees
+        of freedom of the opposite boundary nodes, so only for regular
+        meshes.
     order : int
         polynomial order of element. Only 1 implemented.
     assembly_mode : str
@@ -63,7 +78,6 @@ class HeatEquation(FEMSolver):
           - triclinic   : ``{"heat conductivity tensor": k}``
         and if required by the active terms
           - ``"density"`` and ``"heat capacity"`` (transient, convection)
-          - ``"heat source"`` (volumetric_source)
     fieldname : str
         name of the temperature field.
     conductivity_name : str
@@ -81,12 +95,13 @@ class HeatEquation(FEMSolver):
                  transient: bool = False,
                  convection: bool = False,
                  viscous_heating: bool = False,
-                 volumetric_source: bool = False,
                  order: int = 1,
                  assembly_mode: str = "full",
                  calculate_reactions: bool = True,
                  interpol_kw: dict = {},
                  material_kw: dict | list[dict] = {"heat conductivity": 1.0},
+                 sources_kw: dict = {},
+                 pbc: bool | tuple[bool, ...] = False,
                  fieldname: str = "T",
                  conductivity_name: str = "k",
                  source_name: str = "h",
@@ -99,6 +114,10 @@ class HeatEquation(FEMSolver):
         if mesh["element_type"] not in ["quadrilateral", "hexahedron"]:
             raise NotImplementedError("No element for element_type="
                                       f"{mesh['element_type']!r}.")
+        # _create_indexing builds the edofMat of the uniform grid
+        if mesh["type"] != "uniform":
+            raise NotImplementedError(f"Mesh type {mesh['type']!r} not yet "
+                                      "supported.")
         # material properties
         if isinstance(material_kw, dict):
             material_kw = [material_kw]
@@ -110,7 +129,7 @@ class HeatEquation(FEMSolver):
         self.transient = transient
         self.convection = convection
         self.viscous_heating = viscous_heating
-        self.volumetric_source = volumetric_source
+        self.pbc = (pbc,)*ndim if isinstance(pbc, bool) else tuple(pbc)
         self.log_material_properties(logger=logger)
         #
         if transient:
@@ -124,10 +143,15 @@ class HeatEquation(FEMSolver):
                                               k=self.k[0],
                                               conductivity=conductivity_name)],
                  "source": []}
-        if volumetric_source:
+        if "volumetric" in sources_kw:
             terms["source"].append(source_operator(field=fieldname,
-                                                   h=self.h[0],
+                                                   h=sources_kw["volumetric"],
                                                    source=source_name))
+        if "gradient_uniform" in sources_kw:
+            terms["source"].append(gradient_operator(field=fieldname,
+                                               k=self.k[0],
+                                               grad=sources_kw["gradient_uniform"],
+                                               conductivity=conductivity_name))
         #
         super().__init__(mesh=mesh,
                          bc=bc,
@@ -141,6 +165,34 @@ class HeatEquation(FEMSolver):
                          logger=logger)
         return
 
+    def _create_indexing(self) -> dict:
+        """
+        edofMat and matrix indices of the field of this solver (bilinear
+        quadrilateral / trilinear hexahedral elements on the uniform mesh).
+        See FEMSolver._create_indexing.
+        """
+        create_edofMat = {2: create_edofMat2d,
+                          3: create_edofMat3d}[self.ndim]
+        # create edofMat
+        edofMat = create_edofMat(nelx=self.nelx,
+                                 nely=self.nely,
+                                 nelz=self.nelz,
+                                 nnode_dof=1)[0]
+        # periodic boundary conditions by re-labelling
+        if any(self.pbc):
+            apply_pbc = {2: apply_pbc2d,
+                         3: apply_pbc3d}[self.ndim]
+            edofMat = apply_pbc(edofMat=edofMat,
+                                pbc=self.pbc,
+                                nelx=self.nelx,
+                                nely=self.nely,
+                                nelz=self.nelz,
+                                nnode_dof=1)
+        # create indices to set up problem
+        iK, jK = create_matrixinds(edofMat, mode=self.assembly_mode)
+        return {"edofMats": {self.fieldname: edofMat},
+                "indices": {(self.fieldname, self.fieldname): (iK, jK)}}
+
     def log_material_properties(self,
                                 logger: None | BaseLogger = None) -> dict:
         """
@@ -150,7 +202,7 @@ class HeatEquation(FEMSolver):
         (``"isotropic"`` < ``"orthotropic"`` < ``"triclinic"``) and
         ``self.k`` to the list of conductivity tensors. Depending on the
         active terms also ``self.rho`` and ``self.c_p`` (density and heat
-        capacity for transient / convection) and ``self.h`` (heat source).
+        capacity for transient / convection).
 
         Parameters
         ----------
@@ -161,8 +213,8 @@ class HeatEquation(FEMSolver):
         -------
         props : dict
             ``{"conductivity": {"symmetry": str, "materials": list}}`` and
-            for the active terms ``{"density": ..., "heat capacity": ...,
-            "heat source": ...}`` with ``{"materials": list}``.
+            for the active terms ``{"density": ..., "heat capacity": ...}``
+            with ``{"materials": list}``.
 
         """
         #
@@ -200,8 +252,6 @@ class HeatEquation(FEMSolver):
         scalar_props = []
         if self.transient or self.convection:
             scalar_props += [("density", "rho"), ("heat capacity", "c_p")]
-        if self.volumetric_source:
-            scalar_props += [("heat source", "h")]
         for prop_name, attr in scalar_props:
             props, _ = log_material_properties(
                                material_kw=self.material_kw,

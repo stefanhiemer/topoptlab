@@ -39,7 +39,7 @@ def main(nelx,nely,volfrac,penal,rmin,ft):
     print("Filter method: " + ["Sensitivity based","Density based"][ft])
     # Max and min stiffness
     Emin=1e-9
-    Emax=1.0
+    Emax=1.
     # Allocate design variables (as array), initialize and allocate sens.
     x=volfrac * np.ones(nely*nelx,dtype=float,order="F")
     xold=x.copy()

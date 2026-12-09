@@ -101,19 +101,21 @@ File: `topoptlab/topology_opt/properties.py` (122 lines, new; you added a
 File: `topoptlab/fem_solvers/heat_equation.py` (212 lines, rewritten).
 
 - [ ] **15-76 docstring:** Elmer heat equation model; parameters
-      including `material_kw` keys (conductivity, density, heat capacity,
-      heat source).
+      including `material_kw` keys (conductivity, density, heat capacity)
+      and `sources_kw`.
 - [ ] **78-139 `__init__`:**
   - `mesh` instead of `nelx/nely/nelz/ndim/l/regular_mesh/element_type`;
   - flags first, then `log_material_properties`, **then** the
     `NotImplementedError` for transient/convection/viscous heating;
-  - `volumetric_source` is a `bool` again (was typed `None | Callable`),
-    with its strength from `material_kw["heat source"]`.
+  - load terms via `sources_kw`: `"volumetric"` (strength of the
+    volumetric heat source, replaces the former `volumetric_source` flag and
+    `material_kw["heat source"]`) and `"gradient_uniform"` (uniform
+    temperature gradient, e. g. homogenization).
 - [ ] **141-212 `log_material_properties`:**
   - conductivity (isotropic/orthotropic/triclinic, `arg_names` `["x"]` for
     the tensor; previously `["k"]` → `identity()` crash);
-  - scalar properties density/heat capacity/heat source via `identity`,
-    stored as `self.rho`, `self.c_p`, `self.h`.
+  - scalar properties density/heat capacity via `identity`, stored as
+    `self.rho`, `self.c_p`.
 
 ### `LinearElasticity`
 

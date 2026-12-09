@@ -81,6 +81,11 @@ def initialize_problems(problems: list[Callable | list[Callable]],
         raise ValueError("Each problem needs a boundary condition. ",
                          "len(bcs) != len(problems): ", 
                          len(bcs), len(problems))
+    # TODO: compare the indexing between solvers (FEMSolver._compare_indexing)
+    # to avoid building redundant edofMats: solvers whose edofMat
+    # descriptions (element family, cell type, order, dofs per node) are
+    # identical get a reference to the edofMat of the first solver that
+    # created it instead of building their own.
     for i,problem in enumerate(problems):
         #
         if isinstance(problem, list) and all([callable(item) for item in problem]):

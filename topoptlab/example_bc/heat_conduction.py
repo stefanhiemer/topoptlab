@@ -143,3 +143,53 @@ def rectangle_2d(nelx: int, nely: int,
     # load/source
     f[-(nely+1):, 0] = 1 # constant source
     return u,f,fixed,np.setdiff1d(dofs,fixed),None
+def singlenode(nelx: int, nely: int,
+               ndof: int, nelz: None | int = None,
+               **kwargs: Any
+               ) -> tuple[np.ndarray,np.ndarray,np.ndarray,np.ndarray,None]:
+    """
+    Fix the temperature of the first node and provide one load case per
+    spatial dimension. Typically used for homogenization (with periodic
+    boundary conditions) where the loads arise by another source, e. g. a
+    prescribed uniform temperature gradient. Equivalent of
+    topoptlab.example_bc.lin_elast.singlenode for scalar fields.
+
+    Parameters
+    ----------
+    nelx : int
+        number of elements in x direction.
+    nely : int
+        number of elements in y direction.
+    ndof : int
+        number of degrees of freedom.
+    nelz : int or None
+        number of elements in z direction.
+
+    Returns
+    -------
+    u : np.ndarray
+        array of zeros for state variable (temperature) to be filled of shape
+        (ndof,ndim).
+    f : np.ndarray
+        array of zeros for state flow variables (heat flow) of shape
+        (ndof,ndim).
+    fixed : np.ndarray
+        indices of fixed dofs (nfixed).
+    free : np.ndarray
+        indices of free dofs shape (ndofs - nfixed).
+    springs : None
+        example has no springs.
+
+    """
+    if nelz is None:
+        ndim = 2
+    else:
+        ndim = 3
+    #
+    dofs = np.arange(ndof)
+    # Solution and RHS vectors, one load case per spatial dimension
+    f = np.zeros((ndof, ndim))
+    u = np.zeros((ndof, ndim))
+    # fix first node
+    fixed = np.array([0])
+    return u,f,fixed,np.setdiff1d(dofs,fixed),None

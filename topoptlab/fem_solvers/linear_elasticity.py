@@ -6,6 +6,9 @@ from collections.abc import Callable
 import numpy as np
 
 from topoptlab.fem_solvers.fem_solver import FEMSolver
+from topoptlab.fem import create_matrixinds
+from topoptlab.elements.bilinear_quadrilateral import create_edofMat as create_edofMat2d
+from topoptlab.elements.trilinear_hexahedron import create_edofMat as create_edofMat3d
 from topoptlab.fem_solvers.operators import elasticity_operator, \
                                             strain_operator, \
                                             bodyforce_operator, \
@@ -212,6 +215,10 @@ class LinearElasticity(FEMSolver):
         if mesh["element_type"] not in ["quadrilateral", "hexahedron"]:
             raise NotImplementedError("No element for element_type="
                                       f"{mesh['element_type']!r}.")
+        # _create_indexing builds the edofMat of the uniform grid
+        if mesh["type"] != "uniform":
+            raise NotImplementedError(f"Mesh type {mesh['type']!r} not yet "
+                                      "supported.")
         # material properties
         if isinstance(material_kw, dict):
             material_kw = [material_kw]
@@ -276,6 +283,23 @@ class LinearElasticity(FEMSolver):
                          default_interpol_props=default_interpol_props,
                          logger=logger)
         return
+
+    def _create_indexing(self) -> dict:
+        """
+        edofMat and matrix indices of the field of this solver (bilinear
+        quadrilateral / trilinear hexahedral elements on the uniform mesh).
+        See FEMSolver._create_indexing.
+        """
+        create_edofMat = {2: create_edofMat2d, 3: create_edofMat3d}[self.ndim]
+        # create edofMat
+        edofMat = create_edofMat(nelx=self.nelx,
+                                 nely=self.nely,
+                                 nelz=self.nelz,
+                                 nnode_dof=self.ndim)[0]
+        # create indices to set up problem
+        iK, jK = create_matrixinds(edofMat, mode=self.assembly_mode)
+        return {"edofMats": {self.fieldname: edofMat},
+                "indices": {(self.fieldname, self.fieldname): (iK, jK)}}
 
     def log_material_properties(self,
                                 logger: None | BaseLogger = None) -> dict:
