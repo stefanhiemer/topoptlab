@@ -52,6 +52,30 @@ def assemble_matrix(sK: np.ndarray,
             M[i,i] += k
     return M
 
+def create_edofMat_from_nodes(nodes: np.ndarray,
+                              nnode_dof: int) -> np.ndarray:
+    """
+    Element degree of freedom matrix from the node numbers of each element.
+    The degrees of freedom of node n are nnode_dof*n + i with i in
+    [0, nnode_dof), the element dofs are ordered node by node (same
+    convention as the create_edofMat routines of the elements for regular
+    meshes, which are faster there).
+
+    Parameters
+    ----------
+    nodes : np.ndarray, shape (nel,n_nodes_el)
+        node numbers of each element (e. g. "elnodes" of a mesh from file).
+    nnode_dof : int
+        number of degrees of freedom per node.
+
+    Returns
+    -------
+    edofMat : np.ndarray, shape (nel,n_nodes_el*nnode_dof)
+        element degree of freedom matrix.
+    """
+    return (nnode_dof*nodes[:, :, None] + \
+            np.arange(nnode_dof)[None, None, :]).reshape(nodes.shape[0], -1)
+
 def create_matrixinds(edofMat: np.ndarray,
                       mode: str = "full") -> tuple[np.ndarray,np.ndarray]:
     """

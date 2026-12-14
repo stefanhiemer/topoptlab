@@ -6,7 +6,7 @@ from collections.abc import Callable
 import numpy as np
 
 from topoptlab.fem_solvers.fem_solver import FEMSolver
-from topoptlab.fem import create_matrixinds
+from topoptlab.fem import create_edofMat_from_nodes
 from topoptlab.elements.bilinear_quadrilateral import create_edofMat as create_edofMat2d
 from topoptlab.elements.trilinear_hexahedron import create_edofMat as create_edofMat3d
 from topoptlab.fem_solvers.operators import elasticity_operator, \
@@ -215,7 +215,9 @@ class LinearElasticity(FEMSolver):
         if mesh["element_type"] not in ["quadrilateral", "hexahedron"]:
             raise NotImplementedError("No element for element_type="
                                       f"{mesh['element_type']!r}.")
-        # _create_indexing builds the edofMat of the uniform grid
+        # _create_edofMats builds the edofMat for irregular meshes too, but
+        # boundary conditions and terms (element size l) are still restricted
+        # to the uniform grid
         if mesh["type"] != "uniform":
             raise NotImplementedError(f"Mesh type {mesh['type']!r} not yet "
                                       "supported.")
@@ -276,7 +278,7 @@ class LinearElasticity(FEMSolver):
         super().__init__(mesh=mesh,
                          bc=bc,
                          terms=terms,
-                         fields=[{"name": fieldname, "nnode_dof": ndim,
+                         fields=[{"name": fieldname, "ncomp": ndim,
                                   "order": order}],
                          assembly_mode=assembly_mode,
                          interpol_kw=interpol_kw,
@@ -284,22 +286,29 @@ class LinearElasticity(FEMSolver):
                          logger=logger)
         return
 
-    def _create_indexing(self) -> dict:
+    def _create_edofMats(self) -> dict:
         """
-        edofMat and matrix indices of the field of this solver (bilinear
-        quadrilateral / trilinear hexahedral elements on the uniform mesh).
-        See FEMSolver._create_indexing.
+        edofMat of the field of this solver (Lagrange, order 1, C0 on
+        quadrilaterals / hexahedra). Regular meshes use the create_edofMat
+        routines of the elements, irregular meshes the node numbers of the
+        mesh. See FEMSolver._create_edofMats.
         """
-        create_edofMat = {2: create_edofMat2d, 3: create_edofMat3d}[self.ndim]
-        # create edofMat
-        edofMat = create_edofMat(nelx=self.nelx,
-                                 nely=self.nely,
-                                 nelz=self.nelz,
-                                 nnode_dof=self.ndim)[0]
-        # create indices to set up problem
-        iK, jK = create_matrixinds(edofMat, mode=self.assembly_mode)
-        return {"edofMats": {self.fieldname: edofMat},
-                "indices": {(self.fieldname, self.fieldname): (iK, jK)}}
+        field = self.fields[0]
+        if (field["family"], field["order"], field["continuity"]) != \
+           ("lagrange", 1, "C0"):
+            raise NotImplementedError("Only Lagrange elements of order 1 "
+                                      "with C0 continuity.")
+        if self.regular:
+            create_edofMat = {2: create_edofMat2d,
+                              3: create_edofMat3d}[self.ndim]
+            edofMat = create_edofMat(nelx=self.nelx,
+                                     nely=self.nely,
+                                     nelz=self.nelz,
+                                     nnode_dof=self.ndim)[0]
+        else:
+            edofMat = create_edofMat_from_nodes(nodes=self.mesh["elnodes"],
+                                                nnode_dof=self.ndim)
+        return {self.fieldname: edofMat}
 
     def log_material_properties(self,
                                 logger: None | BaseLogger = None) -> dict:

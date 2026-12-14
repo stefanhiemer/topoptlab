@@ -64,7 +64,7 @@ Status: 2026-11-03, branch `feature/inverse-homogenization`.
 - [ ] Never-imported elements (`linear_interval`, `mass_vector`, `monomial_scalar*`, `stress_measures`, `hessian`, `intertia`): reuse the symmetry and rigid-body-mode checks from `tests/elements`.
 - [ ] `material_models/invariant_hyperelasticity.py` (never imported, 370 lines): check tangents against finite differences.
 - [ ] `symbolic/rotation`, `nonlin_elasticity`, `neohookean`, `huhu`, `buckling`, `heatexpansion`, `inertia`: compare symbolic output with the hard-coded element implementations (pattern in `tests/symbolic`). Also cover the gaps in `symbolic/strain_measures.py` (26%) and `symbolic/matrix_utils.py` (75%).
-- [ ] `fdm.py` and `timestepper.py`: decide whether they count as stable; if so, test one small case each.
+- [ ] `fdm/` and `timestepper.py`: decide whether they count as stable; if so, test one small case each.
 
 ## Later: once `fem_solvers` is finished
 

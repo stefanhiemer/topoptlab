@@ -7,6 +7,7 @@ Subpackages
 .. toctree::
    :maxdepth: 4
 
+   topoptlab.fdm
    topoptlab.fem_solvers
 
 Submodules
@@ -21,7 +22,6 @@ Submodules
    topoptlab.block_assembly
    topoptlab.convergence_criteria
    topoptlab.draw_functions
-   topoptlab.fdm
    topoptlab.fem
    topoptlab.geometries
    topoptlab.geometry_parser

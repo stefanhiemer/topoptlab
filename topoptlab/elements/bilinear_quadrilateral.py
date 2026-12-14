@@ -112,7 +112,8 @@ def check_inputs(xi: float | np.ndarray,
                  eta: float | np.ndarray,
                  xe: None | np.ndarray = None,
                  all_elems: bool = False,
-                 **kwargs: Any):
+                 **kwargs: Any
+                 ) -> int | tuple[np.ndarray, np.ndarray, np.ndarray, None]:
     """
     Check coordinates and provided element node information to be consistent.
     If necessary transform inputs to make them consistent.
@@ -185,7 +186,7 @@ def check_inputs(xi: float | np.ndarray,
     else:
         return ncoords
 
-def shape_functions(xi: np.ndarray, 
+def shape_functions(xi: np.ndarray,
                     eta: np.ndarray,
                     **kwargs: Any) -> np.ndarray:
     """
@@ -312,7 +313,8 @@ def invjacobian(xi: np.ndarray,
                 xe: np.ndarray,
                 all_elems: bool = False, 
                 return_det: bool = False,
-                **kwargs: Any) -> np.ndarray:
+                **kwargs: Any
+                ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """
     Inverse Jacobian for bilinear quadrilateral Lagrangian element.
 
@@ -403,7 +405,7 @@ def invjacobian_rectangle(a: float, b: float) -> np.ndarray:
 def bmatrix(xi: np.ndarray, eta: np.ndarray, xe: np.ndarray,
             all_elems: bool = False, return_detJ: bool = False,
             **kwargs: Any
-            ) -> np.ndarray:
+            ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """
     B matrix for bilinear quadrilateral Lagrangian element to calculate
     to calculate strains, stresses etc. from nodal values

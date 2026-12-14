@@ -55,6 +55,12 @@ features
 - [ ] anisotropic / orientation variable optimization
 - [ ] bodyfitted meshes e. g. via ParaView
 - [ ] unstructured meshes read by GMSH
+- currently little interest in regular meshes with other element locations
+  than the current grid of rectangles/cuboids (`REGULAR_MESH_TYPES =
+  ("uniform",)` in topology_opt/mesh.py), e. g. hexagonal meshes, as the
+  convolution (filters) becomes more complicated there. A different design
+  on the same grid (e. g. nodal design variables) is still possible.
+  - [ ] generalized convolutions (project for later)
 - [ ] add aggregation functions
 
 generalizations

@@ -4,6 +4,7 @@ from numpy.testing import assert_allclose
 import pytest
 
 from topoptlab.fem_solvers.fem_solver import FEMSolver
+from topoptlab.fem_solvers.discretization import compare_discretizations
 from topoptlab.fem_solvers.heat_equation import HeatEquation
 from topoptlab.fem_solvers.operators import conduction_operator
 from topoptlab.topology_opt.properties import evaluate_properties
@@ -34,7 +35,7 @@ def test_order():
     with pytest.raises(NotImplementedError):
         FEMSolver(mesh=create_mesh(nelx=2, nely=2, nelz=None), bc=heatplate_2d,
                   terms={"core": [conduction_operator(field="T", k=np.eye(2))]},
-                  fields=[{"name": "T", "nnode_dof": 1, "order": 2}],
+                  fields=[{"name": "T", "ncomp": 1, "order": 2}],
                   default_interpol_props=["k"])
 
 def test_mesh_type():
@@ -97,11 +98,12 @@ class CubicHeat(FEMSolver):
 
         -div(k grad(T)) + c T^3 = h .
     """
-    _create_indexing = HeatEquation._create_indexing
+    _create_edofMats = HeatEquation._create_edofMats
+    _numbering_options = HeatEquation._numbering_options
 
     def __init__(self, mesh, bc, c=1., assembly_mode="full", **kwargs):
         self.fieldname = "T"
-        # no periodic boundary conditions (used by HeatEquation._create_indexing)
+        # no periodic boundary conditions (used by HeatEquation._create_edofMats)
         self.pbc = (False, False)
         terms = {"core": [conduction_operator(field="T", k=np.eye(2)),
                           {"name": "cubic",
@@ -118,7 +120,7 @@ class CubicHeat(FEMSolver):
                            "scaling": True,
                            "computed": {"design", "state"}}]}
         super().__init__(mesh=mesh, bc=bc, terms=terms,
-                         fields=[{"name": "T", "nnode_dof": 1}],
+                         fields=[{"name": "T", "ncomp": 1}],
                          assembly_mode=assembly_mode,
                          calculate_reactions=True,
                          default_interpol_props=["k"])
@@ -227,3 +229,68 @@ def test_nonlinear_gradient():
         xm[i] -= h
         dL_fd[i] = (objective(xp) - objective(xm)) / (2*h)
     assert_allclose(dL, dL_fd, rtol=1e-5, atol=1e-8)
+
+def test_compare_indexing():
+    """
+    Solvers on the same mesh with identical edofMats share the arrays;
+    different meshes or different edofMats (periodic boundary conditions)
+    are left untouched.
+    """
+    mesh = create_mesh(nelx=4, nely=3, nelz=None)
+    first = HeatEquation(mesh=mesh, bc=heatplate_2d)
+    second = HeatEquation(mesh=mesh, bc=heatplate_2d)
+    assert second.edofMats["T"] is not first.edofMats["T"]
+    second._compare_indexing(first)
+    assert second.edofMats["T"] is first.edofMats["T"]
+    assert second.edofMat is first.edofMat
+    # other mesh object
+    third = HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None),
+                         bc=heatplate_2d)
+    third._compare_indexing(first)
+    assert third.edofMats["T"] is not first.edofMats["T"]
+    # periodic boundary conditions change the edofMat
+    periodic = HeatEquation(mesh=mesh, bc=heatplate_2d, pbc=(True, False))
+    periodic._compare_indexing(first)
+    assert periodic.edofMats["T"] is not first.edofMats["T"]
+
+def test_compare_discretizations():
+    """
+    Same mesh and element: identical edofMats for the same number of degrees
+    of freedom per node, same node numbering otherwise. Other mesh objects
+    or periodic boundary conditions give different edofMats.
+    """
+    mesh = create_mesh(nelx=4, nely=3, nelz=None)
+    heat = HeatEquation(mesh=mesh, bc=heatplate_2d)
+    T = heat.discretizations["T"]
+    assert T == {"discretization": "fem", "mesh": mesh, "domain": None,
+                 "element": ("lagrange", 1, "C0"), "numbering": {},
+                 "ncomp": 1}
+    assert compare_discretizations(T, T) == "identical"
+    # vector field on the same mesh
+    u = {**T, "ncomp": 2}
+    assert compare_discretizations(T, u) == "nodes"
+    # other mesh object with the same entries
+    other = {**T, "mesh": create_mesh(nelx=4, nely=3, nelz=None)}
+    assert compare_discretizations(T, other) == "none"
+    # periodic boundary conditions
+    periodic = HeatEquation(mesh=mesh, bc=heatplate_2d, pbc=(True, False))
+    assert periodic.discretizations["T"]["numbering"] == \
+           {"pbc": (True, False)}
+    assert compare_discretizations(T, periodic.discretizations["T"]) == "none"
+    # other element
+    assert compare_discretizations(T, {**T, "element": ("lagrange", 2, "C0")}) \
+           == "none"
+
+@pytest.mark.parametrize('l, expected', [(1, [1., 1.]),
+                                         (0.5, [0.5, 0.5]),
+                                         ([1, 2], [1., 2.])])
+def test_uniform_side_lengths(l, expected):
+    """
+    The uniform mesh stores the element side lengths as float array of
+    length ndim, which the solver passes to the operators.
+    """
+    mesh = create_mesh(nelx=4, nely=3, nelz=None, l=l)
+    assert mesh["l"].dtype == float
+    assert_allclose(mesh["l"], expected)
+    assert_allclose(mesh["cellVolume"], 12*np.prod(expected))
+    assert HeatEquation(mesh=mesh, bc=heatplate_2d).l is mesh["l"]

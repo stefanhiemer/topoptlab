@@ -7,8 +7,8 @@ import numpy as np
 
 from topoptlab.elements.check_functions import check_inputs
 
-def jacobian(xi: float | np.ndarray, 
-             eta: None | float | np.ndarray, 
+def jacobian(xi: float | np.ndarray,
+             eta: None | float | np.ndarray,
              zeta: None | float | np.ndarray,
              xe: np.ndarray,
              shape_functions_dxi: Callable,
@@ -55,7 +55,7 @@ def invjacobian(xi: float | np.ndarray,
                 check_fnc: Callable = check_inputs,
                 **kwargs: Any):
     """
-    Inverse Jacobian for bilinear quadrilateral Lagrangian element.
+    Inverse Jacobian for isoparametric mapping of element.
 
     Parameters
     ----------
@@ -137,15 +137,15 @@ def invjacobian(xi: float | np.ndarray,
     else:
         return adj/detJ[:,None,None], detJ
 
-def _collect_invjacobian(xi: np.ndarray, 
-                         eta: None | np.ndarray, 
-                         zeta: None | np.ndarray, 
+def _collect_invjacobian(xi: np.ndarray,
+                         eta: None | np.ndarray,
+                         zeta: None | np.ndarray,
                          xe: np.ndarray,
                          shape_functions_dxi: Callable,
-                         invjacobian: Callable | np.ndarray = invjacobian,  
+                         invjacobian: Callable | np.ndarray = invjacobian,
                          return_detJ: bool = False,
-                         **kwargs: Any) -> tuple[np.ndarray, 
-                                                None | np.ndarray]:
+                         **kwargs: Any) -> tuple[np.ndarray,
+                                                 None | np.ndarray]:
     """
     Internal helper function to collect the inverse jacobian to construct 
     different strain measures.

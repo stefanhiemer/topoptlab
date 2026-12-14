@@ -224,8 +224,9 @@ Stage 4 (`solve_discrete_system`) is the only stage that differs; stages
       assembly structure (no behaviour change): dicts + functions in
       `topoptlab/fem_solvers/discretization.py` (`create_field_space`,
       `create_dof_layout`, `join_fields`/`split_fields`,
-      `create_assembly_structure`, `assemble_global_matrix`,
-      `element_size`).
+      `create_assembly_structure`, `assemble_global_matrix`;
+      `element_size` removed again, the side lengths come from
+      `mesh["l"]` of the uniform mesh).
 - [x] split `setup_bc`: constraint structure (`create_constraints`,
       Dirichlet partition) vs. terms (`bc_terms`: nodal loads -> `source`
       "nodal_loads", Robin/springs -> `boundary` "robin" + "robin_ext",
@@ -299,7 +300,7 @@ Decided (2026-12-06):
 - [x] old `FEMSolver` removed, generic solver renamed to `FEMSolver`.
 - [x] several fields in one `FEMSolver` (monolithic within the solver,
       e. g. velocity/pressure of a fluid solver): `fields=[{"name",
-      "nnode_dof", "order"}]`, global and element DOFs blocked by field,
+      "ncomp", "order"}]`, global and element DOFs blocked by field,
       operators assembled into the (row, col) block, per field BCs
       (`bc={field: callable}`), `split`/`join` between global vector and
       fields, `mass_operator` (also off-diagonal). Tests:

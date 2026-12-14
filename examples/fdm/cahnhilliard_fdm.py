@@ -4,7 +4,7 @@ from multiprocessing import Pool
 import numpy as np
 import matplotlib.pyplot as plt
 
-from topoptlab.fdm import laplacian_2d,laplacian_3d
+from topoptlab.fdm.stencils import laplacian_2d,laplacian_3d
 
 def cahn_hilliard_fdm(ndim=2, grid_size=128,
                       dx=1.0, dt=0.01,

@@ -323,7 +323,7 @@ def gradient_operator(field: str,
 def mass_matrix(ndim: int,
                 l: np.ndarray,
                 c: float,
-                nnode_dof: int,
+                ncomp: int,
                 **kwargs: Any) -> np.ndarray:
     """
     Reference element mass matrix
@@ -331,7 +331,7 @@ def mass_matrix(ndim: int,
         c int v . u dOmega
 
     for bilinear quadrilateral / trilinear hexahedral elements and fields
-    with nnode_dof components per node (node major ordering).
+    with ncomp components per node (node major ordering).
 
     Parameters
     ----------
@@ -341,7 +341,7 @@ def mass_matrix(ndim: int,
         side lengths of element.
     c : float
         reference coefficient.
-    nnode_dof : int
+    ncomp : int
         number of degrees of freedom per node of test and trial field.
 
     Returns
@@ -356,12 +356,12 @@ def mass_matrix(ndim: int,
         Me = lm_mass_3d(p=1., l=l)
     else:
         raise NotImplementedError("Mass operator only for ndim 2 and 3.")
-    return c * np.kron(Me, np.eye(nnode_dof))[None]
+    return c * np.kron(Me, np.eye(ncomp))[None]
 
 def mass_operator(row: str,
                   col: str,
                   c: float,
-                  nnode_dof: int = 1,
+                  ncomp: int = 1,
                   coefficient: str = "c",
                   interpol: None | dict = None) -> dict:
     """
@@ -378,7 +378,7 @@ def mass_operator(row: str,
         name of the field of the trial function.
     c : float
         reference coefficient.
-    nnode_dof : int
+    ncomp : int
         number of degrees of freedom per node of test and trial field.
     coefficient : str
         global name of the property that scales the coefficient.
@@ -401,7 +401,7 @@ def mass_operator(row: str,
             "row": row,
             "col": col,
             "func": mass_matrix,
-            "kw": {"c": c, "nnode_dof": nnode_dof},
+            "kw": {"c": c, "ncomp": ncomp},
             "props": {"coefficient": coefficient},
             "interpol": {"coefficient": interpol},
             "scaling": True}

@@ -8,7 +8,7 @@ def create_edofMat(nelx: int,
                    nely: int,
                    nelz: int,
                    nnode_dof: int,
-                   dtype: type = np.int32, 
+                   dtype: type = np.int32,
                    **kwargs: Any
                    ) -> tuple[np.ndarray,np.ndarray,np.ndarray,np.ndarray,
                               np.ndarray]:
@@ -57,9 +57,14 @@ def create_edofMat(nelx: int,
     edofMat = edofMat + np.tile(np.arange(nnode_dof,dtype=dtype),8)[None,:]
     return edofMat, n1, n2, n3, n4
 
-def apply_pbc(edofMat,
-              pbc,nelx,nely,nelz,nnode_dof,
-              dtype=np.int32,**kwargs):
+def apply_pbc(edofMat: np.ndarray,
+              pbc: list | np.ndarray,
+              nelx: int,
+              nely: int,
+              nelz: int,
+              nnode_dof: int,
+              dtype: type = np.int32,
+              **kwargs: Any) -> np.ndarray:
     """
     Convert a given element-degree-of-freedom matrix (edofMat) of a regular 
     mesh of first order Lagrangian hexahedral elements with free 
@@ -148,7 +153,14 @@ def apply_pbc(edofMat,
         edofMat[pbc_z,4*nnode_dof:] = edofMat[org,:4*nnode_dof]
     return edofMat
 
-def check_inputs(xi,eta,zeta,xe=None,all_elems=False,**kwargs):
+def check_inputs(xi: float | np.ndarray,
+                 eta: float | np.ndarray,
+                 zeta: float | np.ndarray,
+                 xe: None | np.ndarray = None,
+                 all_elems: bool = False,
+                 **kwargs: Any
+                 ) -> int | tuple[np.ndarray, np.ndarray, np.ndarray,
+                                  np.ndarray]:
     """
     Check coordinates and provided element node information to be consistent. 
     If necessary transform inputs to make them consistent.
@@ -227,7 +239,10 @@ def check_inputs(xi,eta,zeta,xe=None,all_elems=False,**kwargs):
     else:
         return ncoords
 
-def shape_functions(xi,eta,zeta,**kwargs):
+def shape_functions(xi: np.ndarray,
+                    eta: np.ndarray,
+                    zeta: np.ndarray,
+                    **kwargs: Any) -> np.ndarray:
     """
     Shape functions for trilinear hexahedron Lagrangian element in reference 
     domain. Coordinates bounded in [-1,1].
@@ -258,7 +273,10 @@ def shape_functions(xi,eta,zeta,**kwargs):
                                   (1+xi)*(1+eta)*(1+zeta),
                                   (1-xi)*(1+eta)*(1+zeta)))
 
-def shape_functions_dxi(xi,eta,zeta,**kwargs):
+def shape_functions_dxi(xi: np.ndarray,
+                        eta: np.ndarray,
+                        zeta: np.ndarray,
+                        **kwargs: Any) -> np.ndarray:
     """
     Gradient of shape functions for trilinear hexahedron Lagrangian element. 
     The derivative is taken with regards to the reference coordinates, not the 
@@ -360,7 +378,12 @@ def shape_functions_hessian(xi: float | np.ndarray,
     
     return hessian
 
-def jacobian(xi,eta,zeta,xe,all_elems=False,**kwargs):
+def jacobian(xi: float | np.ndarray,
+             eta: float | np.ndarray,
+             zeta: float | np.ndarray,
+             xe: np.ndarray,
+             all_elems: bool = False,
+             **kwargs: Any) -> np.ndarray:
     """
     Jacobian for quadratic bilinear Lagrangian element. 
     
@@ -395,8 +418,13 @@ def jacobian(xi,eta,zeta,xe,all_elems=False,**kwargs):
                                   all_elems=all_elems)
     return shape_functions_dxi(xi=xi,eta=eta,zeta=zeta).transpose([0,2,1]) @ xe
 
-def invjacobian(xi,eta,zeta,xe,
-                all_elems=False,return_det=False):
+def invjacobian(xi: float | np.ndarray,
+                eta: float | np.ndarray,
+                zeta: float | np.ndarray,
+                xe: np.ndarray,
+                all_elems: bool = False,
+                return_det: bool = False
+                ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """
     Inverse Jacobian for bilinear quadrilateral Lagrangian element. 
     
@@ -458,7 +486,7 @@ def invjacobian(xi,eta,zeta,xe,
     else:
         return adj/det[:,None,None], det
 
-def jacobian_cuboid(a,b,c):
+def jacobian_cuboid(a: float, b: float, c: float) -> np.ndarray:
     """
     Jacobian for cuboid quadratic bilinear Lagrangian element. 
     
@@ -479,7 +507,7 @@ def jacobian_cuboid(a,b,c):
     """
     return 1/2 * np.array([[a,0,0],[0,b,0],[0,0,c]])
 
-def invjacobian_cuboid(a,b,c):
+def invjacobian_cuboid(a: float, b: float, c: float) -> np.ndarray:
     """
     Inverse Jacobian for cuboid quadratic bilinear Lagrangian element. 
     
@@ -500,8 +528,13 @@ def invjacobian_cuboid(a,b,c):
     """ 
     return 2 * np.array([[1/a,0,0],[0,1/b,0],[0,0,1/c]])
 
-def bmatrix(xi,eta,zeta,xe,
-            all_elems=False, return_detJ=False):
+def bmatrix(xi: float | np.ndarray,
+            eta: float | np.ndarray,
+            zeta: float | np.ndarray,
+            xe: np.ndarray,
+            all_elems: bool = False,
+            return_detJ: bool = False
+            ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """
     B matrix for bilinear quadrilateral Lagrangian element to calculate
     to calculate strains, stresses etc. from nodal values
@@ -563,7 +596,12 @@ def bmatrix(xi,eta,zeta,xe,
     else:
         return B, detJ
 
-def bmatrix_cuboid(xi,eta,zeta,a,b,c):
+def bmatrix_cuboid(xi: float | np.ndarray,
+                   eta: float | np.ndarray,
+                   zeta: float | np.ndarray,
+                   a: float,
+                   b: float,
+                   c: float) -> np.ndarray:
     """
     B matrix for bilinear quadrilateral Lagrangian element to calculate
     to calculate strains, stresses etc. from nodal values

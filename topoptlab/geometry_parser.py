@@ -6,6 +6,7 @@ import numpy as np
 import gmsh
 
 from topoptlab.fem import get_integrpoints
+from topoptlab.elements.isoparam_mapping import jacobian
 from topoptlab.elements.linear_interval import shape_functions_dxi as dxi_interval
 from topoptlab.elements.bilinear_quadrilateral import shape_functions_dxi as dxi_quad
 from topoptlab.elements.trilinear_hexahedron import shape_functions_dxi as dxi_hex
@@ -212,13 +213,15 @@ def element_jacobian_det(xe: np.ndarray,
         raise ValueError(f"Unknown element type {element_type}.")
     #
     x, w = get_integrpoints(ndim=eldim, nq=nquad, method="gauss-legendre")
-    dN = shape_functions_dxi(*x.T).reshape(x.shape[0], xe.shape[1], eldim)
-    # jacobian shape (n_el,n_quad,ndim,eldim)
-    J = np.einsum("eni,qnj->eqij", xe, dN)
-    if J.shape[-2] == eldim:
+    xi, eta, zeta = [x[:, i] if i < eldim else None for i in range(3)]
+    # jacobian shape (n_el,n_quad,eldim,ndim)
+    J = jacobian(xi=xi, eta=eta, zeta=zeta,
+                 xe=xe[:, None, :, :],
+                 shape_functions_dxi=shape_functions_dxi)
+    if J.shape[-1] == eldim:
         return np.linalg.det(J), w
     else:
-        return np.sqrt(np.linalg.det(np.swapaxes(J, -1, -2) @ J)), w
+        return np.sqrt(np.linalg.det(J @ np.swapaxes(J, -1, -2))), w
 
 def cad_to_mesh(file: str, 
                 mesh_dim: int = 3, 

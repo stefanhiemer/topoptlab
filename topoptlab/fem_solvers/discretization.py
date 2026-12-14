@@ -3,8 +3,9 @@
 Discretization chunks of the FEM solvers as dictionaries plus functions
 (like the mesh dict of topoptlab.topology_opt.mesh.create_mesh):
 
-- indexing: field-local element degree of freedom matrices and matrix
-  indices per block, created by each solver (``FEMSolver._create_indexing``);
+- indexing: field-local element degree of freedom matrices, created by
+  each solver (``FEMSolver._create_edofMats``, generic helper
+  topoptlab.fem.create_edofMat_from_nodes), and matrix indices per block;
 - DOF layout: global numbering of the degrees of freedom of all fields of a
   solver, blocked by field (``create_dof_layout``, ``join_fields``,
   ``split_fields``);
@@ -17,24 +18,49 @@ from scipy.sparse import coo_array, csc_array
 from topoptlab.fem import assemble_matrix
 
 
-def element_size(mesh: dict) -> np.ndarray:
+def compare_discretizations(a: dict,
+                            b: dict) -> str:
     """
-    Element side lengths of a uniform mesh.
+    Compare the discretizations of two fields (see
+    ``FEMSolver.discretizations``) to find redundant indexing:
+
+        {"discretization": "fem",       # method (later fdm, fvm, spectral, ...)
+         "mesh": dict,                  # mesh, compared by identity
+         "domain": None,                # elements of the field, None = all
+         "element": (family, order, continuity),
+         "numbering": dict,             # options changing the numbering
+                                        # (e. g. {"pbc": (True, False)}), only
+                                        # non-default ones
+         "ncomp": int}
+
+    Everything the edofMat builder of a solver reads must be part of this
+    dict, otherwise fields with different edofMats are considered equal.
 
     Parameters
     ----------
-    mesh : dict
-        mesh dict of type "uniform".
+    a : dict
+        discretization of the first field.
+    b : dict
+        discretization of the second field.
 
     Returns
     -------
-    l : np.ndarray, shape (ndim)
-        side lengths of the (identical) elements.
+    shared : str
+        "identical" if the edofMats are identical, "nodes" if only the
+        number of components differs (same scalar space, e. g. same node
+        numbering), "none" otherwise.
     """
-    l = np.asarray(mesh["l"], dtype=float)
-    if l.ndim == 0:
-        l = np.full(mesh["ndim"], float(l))
-    return l
+    if a["discretization"] != b["discretization"] or \
+       a["mesh"] is not b["mesh"]:
+        return "none"
+    if a["discretization"] != "fem":
+        raise NotImplementedError(f"discretization {a['discretization']!r} "
+                                  "not yet supported.")
+    if any(a[key] != b[key] for key in ("domain", "element", "numbering")):
+        return "none"
+    if a["ncomp"] != b["ncomp"]:
+        return "nodes"
+    return "identical"
 
 def create_dof_layout(edofMats: dict) -> dict:
     """
@@ -58,31 +84,40 @@ def create_dof_layout(edofMats: dict) -> dict:
         "names" : list of str, field names in block order.
         "ndof" : int, total number of degrees of freedom.
         "field_ndof" : dict, degrees of freedom per field.
-        "dslices" : dict, slice of each field in the global vector.
-        "eslices" : dict, slice of each field in the element dofs.
+        "globdofs_slices" : dict, slice of each field in the global vector.
+        "el_slices" : dict, slice of each field in the element dofs.
         "edofMat" : np.ndarray shape (nel,n_edof), combined global element
         degree of freedom matrix [u_0 | u_1 | ...]. Still used by the element
         loops (terms, sensitivities) until they work per field block.
     """
+    #
     combined = []
-    field_ndof, dslices, eslices = {}, {}, {}
+    field_ndof, globdofs_slices, el_slices = {}, {}, {}
     offset, eoffset = 0, 0
-    for name, edofMat in edofMats.items():
+    #
+    for fieldname, edofMat in edofMats.items():
+        #
         ndof = int(edofMat.max()) + 1
-        field_ndof[name] = ndof
-        dslices[name] = slice(offset, offset + ndof)
-        eslices[name] = slice(eoffset, eoffset + edofMat.shape[1])
+        field_ndof[fieldname] = ndof
+        # slice of field in global dof vector
+        globdofs_slices[fieldname] = slice(offset, offset + ndof)
+        # slice of field in element dofs
+        el_slices[fieldname] = slice(eoffset, eoffset + edofMat.shape[1])
+        #
         combined.append(edofMat + offset)
+        #
         offset += ndof
         eoffset += edofMat.shape[1]
+    #
     return {"names": list(edofMats),
             "ndof": offset,
             "field_ndof": field_ndof,
-            "dslices": dslices,
-            "eslices": eslices,
+            "globdofs_slices": globdofs_slices,
+            "el_slices": el_slices,
             "edofMat": np.hstack(combined)}
 
-def join_fields(layout: dict, fields: dict) -> np.ndarray:
+def join_fields(layout: dict,
+                fields: dict) -> np.ndarray:
     """
     Join fields to one global vector.
 
@@ -99,14 +134,15 @@ def join_fields(layout: dict, fields: dict) -> np.ndarray:
     u : np.ndarray, shape (ndof,n)
         global vector.
     """
-    n = [v.shape[1] for k, v in fields.items() if k in layout["dslices"]][0]
+    n = [v.shape[1] for k, v in fields.items() if k in layout["globdofs_slices"]][0]
     u = np.zeros((layout["ndof"], n))
-    for name, dslice in layout["dslices"].items():
+    for name, globdofs_slice in layout["globdofs_slices"].items():
         if name in fields:
-            u[dslice] = fields[name]
+            u[globdofs_slice] = fields[name]
     return u
 
-def split_fields(layout: dict, u: np.ndarray) -> dict:
+def split_fields(layout: dict,
+                 u: np.ndarray) -> dict:
     """
     Split a global vector into its fields.
 
@@ -122,7 +158,7 @@ def split_fields(layout: dict, u: np.ndarray) -> dict:
     fields : dict
         ``{fieldname: np.ndarray of shape (ndof_field,n)}``. Views of u.
     """
-    return {name: u[dslice] for name, dslice in layout["dslices"].items()}
+    return {name: u[globdofs_slice] for name, globdofs_slice in layout["globdofs_slices"].items()}
 
 def create_assembly_structure(indices: dict,
                               layout: dict,
@@ -134,7 +170,7 @@ def create_assembly_structure(indices: dict,
     ----------
     indices : dict
         ``{(rowfield, colfield): (iK, jK)}`` field-local matrix indices of
-        each block (see ``FEMSolver._create_indexing``). In mode "lower" the
+        each block (see ``FEMSolver.setup_discretization``). In mode "lower" the
         diagonal blocks contain only their lower triangle and only blocks
         below the diagonal may be given.
     layout : dict
@@ -156,15 +192,15 @@ def create_assembly_structure(indices: dict,
     blocks = []
     for (row, col), (iK, jK) in indices.items():
         if mode == "lower" and row == col:
-            n_edof = layout["eslices"][row].stop - layout["eslices"][row].start
+            n_edof = layout["el_slices"][row].stop - layout["el_slices"][row].start
             assm = np.column_stack(np.tril_indices(n_edof))
             assm_indcs = assm[np.lexsort((assm[:, 0], assm[:, 1]))]
         else:
             assm_indcs = None
         blocks.append({"row": row,
                        "col": col,
-                       "iK": iK + layout["dslices"][row].start,
-                       "jK": jK + layout["dslices"][col].start,
+                       "iK": iK + layout["globdofs_slices"][row].start,
+                       "jK": jK + layout["globdofs_slices"][col].start,
                        "assm_indcs": assm_indcs})
     return {"mode": mode,
             "ndof": layout["ndof"],
@@ -172,7 +208,7 @@ def create_assembly_structure(indices: dict,
 
 def assemble_global_matrix(structure: dict,
                            Kes: np.ndarray,
-                           eslices: dict,
+                           el_slices: dict,
                            solver: str,
                            nodal: None | tuple = None) -> csc_array:
     """
@@ -185,7 +221,7 @@ def assemble_global_matrix(structure: dict,
         assembly structure (see ``create_assembly_structure``).
     Kes : np.ndarray, shape (nel,n_edof,n_edof)
         element matrices (element dofs blocked by field).
-    eslices : dict
+    el_slices : dict
         slice of each field in the element dofs (see ``create_dof_layout``).
     solver : str
         name of the linear solver.
@@ -200,7 +236,7 @@ def assemble_global_matrix(structure: dict,
     """
     K = None
     for block in structure["blocks"]:
-        Kb = Kes[:, eslices[block["row"]], eslices[block["col"]]]
+        Kb = Kes[:, el_slices[block["row"]], el_slices[block["col"]]]
         if block["assm_indcs"] is not None:
             Kb = Kb[:, block["assm_indcs"][:, 0], block["assm_indcs"][:, 1]]
         Kb = assemble_matrix(sK=Kb.reshape(-1),

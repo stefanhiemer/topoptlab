@@ -5,7 +5,8 @@ from collections.abc import Callable, Iterator
 import numpy as np
 
 from topoptlab.problem_solver import ProblemSolver
-from topoptlab.fem_solvers.discretization import (element_size,
+from topoptlab.fem import create_matrixinds
+from topoptlab.fem_solvers.discretization import (compare_discretizations,
                                                   create_dof_layout,
                                                   join_fields,
                                                   split_fields,
@@ -29,9 +30,9 @@ class FEMSolver(ProblemSolver):
 
     Set up once:
 
-    - discretization (``setup_discretization``): indexing created by the
-      solver (``_create_indexing``: edofMat per field, matrix indices per
-      block), DOF layout of all fields, assembly structure (see
+    - discretization (``setup_discretization``): edofMat per field created
+      by the solver (``_create_edofMats``), DOF layout of all fields,
+      matrix indices per block and assembly structure (see
       topoptlab.fem_solvers.discretization);
     - boundary conditions (``setup_bc``): static constraint structure
       (Dirichlet partition) plus boundary condition terms;
@@ -101,9 +102,13 @@ class FEMSolver(ProblemSolver):
         ``{"core": [conduction_operator(...)], "source":
         [source_operator(...)]}``.
     fields : list of dict
-        fields solved for: ``{"name": str, "nnode_dof": int, "order": int}``.
-        "order" is optional (default 1). So far only order 1 (bilinear
-        quadrilateral / trilinear hexahedral elements). The first field is
+        fields solved for: ``{"name": str, "ncomp": int, "order": int,
+        "family": str, "continuity": str}`` with "ncomp" the number of
+        components of the field. Optional are "order" (default
+        1), "family" (default "lagrange") and "continuity" ("C0" or "DG",
+        default "C0"). The cell type comes from the mesh
+        (``mesh["element_type"]``). Which combinations are available is
+        decided by ``_create_edofMats`` of each solver. The first field is
         the main field of the solver (``fieldname``).
     assembly_mode : str
         "full" or "lower" (exploits symmetry of the whole system matrix).
@@ -140,7 +145,8 @@ class FEMSolver(ProblemSolver):
         logger = logger or EmptyLogger()
         #
         self.fields = [{"order": 1,
-                        "element": "lagrange", **field} \
+                        "family": "lagrange",
+                        "continuity": "C0", **field} \
                        for field in fields]
         self.fieldnames = [field["name"] for field in self.fields]
         self.fieldname = self.fieldnames[0]
@@ -163,6 +169,18 @@ class FEMSolver(ProblemSolver):
                                           f"{term['row']} and {term['col']}. "
                                           "Coupling terms to fields of "
                                           "other solvers not yet supported.")
+        # discretization of each field, used to find redundant indexing
+        # between solvers (see discretization.compare_discretizations)
+        self.discretizations = {field["name"]: {
+                                    "discretization": "fem",
+                                    "mesh": self.mesh,
+                                    "domain": None,
+                                    "element": (field["family"],
+                                                field["order"],
+                                                field["continuity"]),
+                                    "numbering": self._numbering_options(),
+                                    "ncomp": field["ncomp"]} \
+                                for field in self.fields}
         # calculate everything that can be setup in the beginning and does not change
         self.setup_discretization()
         self.setup_bc(bc=bc)
@@ -181,13 +199,29 @@ class FEMSolver(ProblemSolver):
         self._precond = None
         return
 
+    # setup routines
     def _iter_terms(self,
-                    kinds: tuple[str, ...] = ("element", 
+                    kinds: tuple[str, ...] = ("element",
                                               "nodal",
                                               "dirichlet")
                     ) -> Iterator[tuple[str, int, dict]]:
         """
-        Iterate over (category, index, term) of all terms of the given kinds.
+        Iterate over all terms of the given kinds.
+
+        Parameters
+        ----------
+        kinds : tuple of str
+            kinds of terms ("element", "nodal", "dirichlet").
+
+        Yields
+        ------
+        category : str
+            category of the term.
+        i : int
+            index of the term in its category.
+        term : dict
+            term (see topoptlab.fem_solvers.operators).
+
         """
         for category, term_list in self.terms.items():
             for i, term in enumerate(term_list):
@@ -195,30 +229,46 @@ class FEMSolver(ProblemSolver):
                     yield category, i, term
         return
 
-    def _create_indexing(self) -> dict:
+    def _create_edofMats(self) -> dict:
         """
         Create the element degree of freedom matrices of the fields of this
-        solver (one separate array per field, field-local numbering) and the
-        matrix indices of the blocks (row field, column field) of the system
-        matrix. Implemented by each solver.
+        solver (one separate array per field, field-local numbering). Depends
+        on the mesh (regular or not, cell type) and the field description
+        (family, order, continuity, ncomp), so it is implemented by each
+        solver. For regular meshes the create_edofMat routines of the
+        elements are used, for irregular meshes
+        topoptlab.fem.create_edofMat_from_nodes.
 
         Returns
         -------
-        indexing : dict
-            ``{"edofMats": {fieldname: np.ndarray of shape (nel,n_edof)},
-            "indices": {(rowfield, colfield): (iK, jK)}}`` with field-local
-            matrix indices (see topoptlab.fem.create_matrixinds).
+        edofMats : dict
+            ``{fieldname: np.ndarray of shape (nel,n_edof)}``.
         """
         raise NotImplementedError
 
-    def _compare_indexing(self, other: "FEMSolver") -> None:
+    def _numbering_options(self) -> dict:
+        """
+        Solver specific options that change the numbering of the degrees of
+        freedom (e. g. periodic boundary conditions by re-labelling). Part
+        of ``self.discretizations``, so every option ``_create_edofMats``
+        reads must be returned here. Only options that deviate from the
+        default numbering, so solvers without the option compare equal.
+
+        Returns
+        -------
+        options : dict
+            hashable values only.
+        """
+        return {}
+
+    def _compare_indexing(self,
+                          other: "FEMSolver") -> None:
         """
         Compare the indexing of this solver with that of another solver.
-        The description of an edofMat is built from the field (element
-        family "element", "order", "nnode_dof") and the mesh (cell type).
-        Identical edofMats are not built again; instead this solver keeps a
-        reference to the array of the other solver (no copy, so shared
-        arrays must never be modified in place).
+        Edofmats of fields with identical discretizations (see
+        topoptlab.fem_solvers.discretization.compare_discretizations) are
+        replaced by a reference to the array of the other solver to save
+        memory. Shared arrays must never be modified in place.
 
         Parameters
         ----------
@@ -229,51 +279,244 @@ class FEMSolver(ProblemSolver):
         -------
         None
         """
-        raise NotImplementedError
+        for name in self.fieldnames:
+            for oname in other.fieldnames:
+                if compare_discretizations(self.discretizations[name],
+                                           other.discretizations[oname]) \
+                   == "identical":
+                    self.edofMats[name] = other.edofMats[oname]
+                    break
+        if np.array_equal(self.edofMat, other.edofMat):
+            self.edofMat = other.edofMat
+        return
 
-    def apply_constraints(self,
-                          system: dict,
-                          evaluated: dict,
-                          lin_solver_kw: dict) -> dict:
+    def setup_discretization(self) -> None:
         """
-        Pipeline stage 3: split the global system into free and Dirichlet
-        blocks and collect the Dirichlet values.
-
-        Parameters
-        ----------
-        system : dict
-            ``{"K", "f", "f_int"}`` from ``assemble_system``.
-        evaluated : dict
-            evaluated terms from ``collect_terms``.
-        lin_solver_kw : dict
-            linear solver settings. Must contain "name".
+        Create the discretization for the mesh in ``self.mesh``: mesh size
+        quantities (number of elements, on regular meshes also the element
+        side lengths), edofMats of the fields (``_create_edofMats``), DOF
+        layout of all fields, matrix indices of the blocks of the system
+        matrix occurring in the matrix terms and assembly structure (see
+        topoptlab.fem_solvers.discretization).
 
         Returns
         -------
-        system : dict
-            ``{"K": K_ff (linear solver format), "K_fd" (scipy), "f":
-            external loads of all dofs, "f_int": internal forces of all dofs
-            at the current iterate, "u_d": Dirichlet values shape
-            (nfixed,n_rhs)}``. See ``split_dirichlet``.
+        None
 
         """
-        # fill in dirichlet values
-        u = np.zeros((self.ndof, self.n_rhs))
-        for category, i, term in self._iter_terms(kinds=("dirichlet",)):
-            u[term["dofs"]] = evaluated[(category, i)]["values"]
-        # apply dirichlet boundary
-        blocks = split_dirichlet(K=system["K"],
-                                 free=self.free,
-                                 fixed=self.fixed,
-                                 blocks=("ff", "fd"),
-                                 storage=self.assembly_mode)
-        #
-        return {"K": convert_matrix(K=blocks["ff"],
-                                    solver=lin_solver_kw["name"]),
-                "K_fd": blocks["fd"],
-                "f": system["f"],
-                "f_int": system["f_int"],
-                "u_d": u[self.fixed]}
+        self.nel = self.mesh["n_el"]
+        self.regular = self.mesh["regular"]
+        if self.regular:
+            self.nelx = self.mesh["nelx"]
+            self.nely = self.mesh["nely"]
+            self.nelz = self.mesh["nelz"]
+            # element side lengths, used by the operators to build the
+            # elements. Irregular meshes need the node coordinates of each
+            # element instead.
+            self.l = self.mesh["l"]
+        self.edofMats = self._create_edofMats()
+        self.layout = create_dof_layout(self.edofMats)
+        self.ndof = self.layout["ndof"]
+        self.field_ndof = self.layout["field_ndof"]
+        self.edofMat = self.layout["edofMat"]
+        self._globdofs_slices = self.layout["globdofs_slices"]
+        self._el_slices = self.layout["el_slices"]
+        # matrix indices of the blocks (row field, column field) that occur
+        # in the matrix terms
+        indices = {}
+        for _, _, term in self._iter_terms(kinds=("element",)):
+            block = (term["row"], term["col"])
+            if term["type"] != "matrix" or block in indices:
+                continue
+            if term["row"] != term["col"]:
+                raise NotImplementedError(f"term {term['name']}: off-diagonal "
+                                          "blocks not yet supported "
+                                          "(create_matrixinds only for "
+                                          "square blocks).")
+            indices[block] = create_matrixinds(self.edofMats[term["row"]],
+                                               mode=self.assembly_mode)
+        self.assembly = create_assembly_structure(indices=indices,
+                                                  layout=self.layout,
+                                                  mode=self.assembly_mode)
+        return
+
+    def setup_bc(self,
+                 bc: Callable | dict) -> None:
+        """
+        Evaluate and canonicalize the boundary conditions of all fields.
+        Creates the static constraint structure (``fixed``, ``free``), adds
+        the boundary condition terms to the categories "source",
+        "boundary" and "constraint" (see
+        topoptlab.fem_solvers.bc_routines.bc_terms) and sets the initial
+        state ``u`` and the nodal loads ``f`` (global numbering).
+
+        Parameters
+        ----------
+        bc : callable or dict
+            boundary conditions (see class docstring).
+
+        Returns
+        -------
+        None
+
+        """
+        if callable(bc):
+            bc = {self.fieldname: bc}
+        bcs = {name: canonicalize_bc(bc[name](nelx=self.nelx,
+                                              nely=self.nely,
+                                              nelz=self.nelz,
+                                              ndof=self.field_ndof[name]),
+                                     ndof=self.field_ndof[name])
+               for name in self.fieldnames}
+        # fields with one column are broadcast to all load cases
+        self.n_rhs = max(b["u"].shape[1] for b in bcs.values())
+        self.constraints = create_constraints(bcs=bcs, layout=self.layout)
+        self.fixed = self.constraints["fixed"]
+        self.free = self.constraints["free"]
+        for category, term_list in bc_terms(bcs=bcs,
+                                            layout=self.layout,
+                                            n_rhs=self.n_rhs).items():
+            self.terms.setdefault(category, []).extend(term_list)
+        # initial state (incl. Dirichlet values) and nodal loads
+        self.u = np.zeros((self.ndof, self.n_rhs))
+        self.f = np.zeros((self.ndof, self.n_rhs))
+        for name, b in bcs.items():
+            self.u[self._globdofs_slices[name]] = b["u"]
+            self.f[self._globdofs_slices[name]] = b["f"]
+        return
+
+    def setup_terms(self, interpol_kw: dict) -> None:
+        """
+        Reference element contributions of the scaling element terms, the
+        reference element matrix of the main property (``_KE0``, used by the
+        objectives) and the interpolation specs of all material properties
+        (``property_specs``).
+
+        Parameters
+        ----------
+        interpol_kw : dict
+            per property overrides of the default interpolation.
+
+        Returns
+        -------
+        None
+
+        """
+        self._ref = {(category, i): term["func"](ndim=self.ndim, l=self.l,
+                                                 **term["kw"]) \
+                     for category, i, term in self._iter_terms(kinds=("element",)) \
+                     if term["scaling"] and "state" not in term["computed"]}
+        self._KE0 = None
+        for category, i, term in self._iter_terms(kinds=("element",)):
+            if term["type"] == "matrix" and term["scaling"] and \
+               "state" not in term["computed"] and \
+               self.default_interpol_props[0] in term["props"].values():
+                self._KE0 = self._ref[(category, i)][0]
+                break
+        self.property_specs = {}
+        for _, _, term in self._iter_terms(kinds=("element",)):
+            for role, name in term["props"].items():
+                spec = dict(term["interpol"][role])
+                if name in interpol_kw:
+                    spec.update(interpol_kw[name])
+                self.property_specs[name] = spec
+        return
+
+    def log_operators(self,
+                      logger: None | BaseLogger = None) -> None:
+        """
+        Log fields, terms per category and the interpolation of the material
+        properties.
+
+        Parameters
+        ----------
+        logger : None or BaseLogger
+            logger.
+
+        Returns
+        -------
+        None
+
+        """
+        logger = logger or EmptyLogger()
+        lines = [f"Fields of {type(self).__name__}: {self.fields}",
+                 "Terms:"]
+        for category, term_list in self.terms.items():
+            lines.append(f"  {category}:")
+            for term in term_list:
+                line = f"    {term['name']}: kind={term['kind']}, " \
+                       f"type={term['type']}, row={term['row']}, " \
+                       f"col={term['col']}, computed={sorted(term['computed'])}"
+                if term["kind"] == "element":
+                    line += f", props={term['props']}, " \
+                            f"scaling={term['scaling']}"
+                else:
+                    line += f", ndofs={len(term['dofs'])}"
+                lines.append(line)
+        lines.append("Interpolation of material properties:")
+        for name, spec in self.property_specs.items():
+            call_kw = {k: v for k, v in spec.items() \
+                       if k not in ("func", "func_dx", "depends")}
+            if "depends" in spec:
+                call_kw["depends"] = spec["depends"]
+            lines.append(f"  {name}: func={spec['func'].__name__}, "
+                         f"func_dx={spec['func_dx'].__name__}, "
+                         f"default_kw={call_kw}")
+        logger.info("\n".join(lines))
+        return
+
+    @property
+    def default_interpol_kw(self) -> dict:
+        """
+        Interpolation keywords used by the driver as baseline before applying
+        user overrides. Empty as the defaults are in ``property_specs``.
+
+        Returns
+        -------
+        default_interpol_kw : dict
+            empty dictionary.
+
+        """
+        return {}
+
+    def join(self, fields: dict) -> np.ndarray:
+        """
+        Join the fields of this solver to one global vector (see
+        topoptlab.fem_solvers.discretization.join_fields).
+
+        Parameters
+        ----------
+        fields : dict
+            ``{fieldname: np.ndarray of shape (ndof_field,n)}``. Missing
+            fields of this solver are set to zero, other keys are ignored.
+
+        Returns
+        -------
+        u : np.ndarray, shape (ndof,n)
+            global vector.
+
+        """
+        return join_fields(layout=self.layout, fields=fields)
+
+    def split(self, u: np.ndarray) -> dict:
+        """
+        Split a global vector into the fields of this solver (see
+        topoptlab.fem_solvers.discretization.split_fields).
+
+        Parameters
+        ----------
+        u : np.ndarray, shape (ndof,n)
+            global vector.
+
+        Returns
+        -------
+        fields : dict
+            ``{fieldname: np.ndarray of shape (ndof_field,n)}``. Views of u.
+
+        """
+        return split_fields(layout=self.layout, u=u)
+        
+    # elements, global system and constraints
 
     def assemble(self,
                  state: dict = {},
@@ -313,73 +556,6 @@ class FEMSolver(ProblemSolver):
         return self.apply_constraints(system=system,
                                       evaluated=evaluated,
                                       lin_solver_kw=lin_solver_kw)
-
-    def assemble_system(self,
-                        evaluated: dict,
-                        lin_solver_kw: dict) -> dict:
-        """
-        Pipeline stage 2: scatter the evaluated element and nodal terms into
-        the global matrix (tangent or secant), the external loads and the
-        internal forces at the current iterate. Dirichlet terms are handled
-        by ``apply_constraints``.
-
-        Parameters
-        ----------
-        evaluated : dict
-            evaluated terms from ``collect_terms``.
-        lin_solver_kw : dict
-            linear solver settings. Must contain "name".
-
-        Returns
-        -------
-        system : dict
-            ``{"K": scipy.sparse.csc_array (ndof,ndof), "f": np.ndarray
-            (ndof,n_rhs) external loads, "f_int": np.ndarray (ndof,n_rhs)
-            internal forces}`` (global numbering, no constraints applied).
-            The residual is R = f_int - f.
-
-        """
-        # TODO(irregular): one n_edof for all elements, i. e. one element type
-        # for the whole mesh. Meshes with different element types need one
-        # Kes array (and edofMat) per element type.
-        n_edof = self.edofMat.shape[1]
-        Kes = np.zeros((self.nel, n_edof, n_edof))
-        f = np.zeros((self.ndof, self.n_rhs))
-        nodal_dofs, nodal_values = [], []
-        for category, i, term in self._iter_terms(kinds=("element", "nodal")):
-            if term["dt_order"] != 0:
-                raise NotImplementedError(f"term {term['name']}: time "
-                                          "derivatives not yet supported.")
-            values = evaluated[(category, i)]["values"]
-            if term["kind"] == "element":
-                rows = self._eslices[term["row"]]
-                if term["type"] == "matrix":
-                    Kes[:, rows, self._eslices[term["col"]]] += values
-                elif term["type"] == "rhs":
-                    # one column for all load cases or one per load case
-                    edofs = self.edofMat[:, rows].flatten()
-                    for j in np.arange(self.n_rhs):
-                        np.add.at(f[:, j], edofs,
-                                  values[:, :, min(j, values.shape[2]-1)].flatten())
-                else:
-                    raise ValueError(f"Unknown term type: {term['type']}")
-            else:
-                if term["type"] == "matrix":
-                    nodal_dofs.append(term["dofs"])
-                    nodal_values.append(values)
-                else:
-                    np.add.at(f, term["dofs"], values)
-        self._terms = {"Kes": Kes}
-        nodal = (np.concatenate(nodal_dofs), np.concatenate(nodal_values)) \
-                if nodal_dofs else None
-        K = assemble_global_matrix(structure=self.assembly,
-                                   Kes=Kes,
-                                   eslices=self._eslices,
-                                   solver=lin_solver_kw["name"],
-                                   nodal=nodal)
-        return {"K": K,
-                "f": f,
-                "f_int": self.internal_force(evaluated=evaluated)}
 
     def collect_terms(self,
                       state: dict = {},
@@ -489,41 +665,72 @@ class FEMSolver(ProblemSolver):
             self._evaluated[key] = evaluated
         return self._evaluated
 
-    @property
-    def default_interpol_kw(self) -> dict:
+    def assemble_system(self,
+                        evaluated: dict,
+                        lin_solver_kw: dict) -> dict:
         """
-        Interpolation keywords used by the driver as baseline before applying
-        user overrides. Empty as the defaults are in ``property_specs``.
-        """
-        return {}
-
-    def derived_quantities(self, system: dict) -> dict:
-        """
-        Pipeline stage 5: quantities derived from the solution. So far the
-        reactions at the Dirichlet degrees of freedom (if
-        ``calculate_reactions``)
-
-            r_d = R_d(u) = f_int,d(u) - f_d .
+        Pipeline stage 2: scatter the evaluated element and nodal terms into
+        the global matrix (tangent or secant), the external loads and the
+        internal forces at the current iterate. Dirichlet terms are handled
+        by ``apply_constraints``.
 
         Parameters
         ----------
-        system : dict
-            system from ``solve_discrete_system``.
+        evaluated : dict
+            evaluated terms from ``collect_terms``.
+        lin_solver_kw : dict
+            linear solver settings. Must contain "name".
 
         Returns
         -------
-        derived : dict
-            ``{"<fieldname>_react": np.ndarray of shape (ndof_field,n_rhs)}``
-            for each field (zero at the free degrees of freedom) or empty.
+        system : dict
+            ``{"K": scipy.sparse.csc_array (ndof,ndof), "f": np.ndarray
+            (ndof,n_rhs) external loads, "f_int": np.ndarray (ndof,n_rhs)
+            internal forces}`` (global numbering, no constraints applied).
+            The residual is R = f_int - f.
 
         """
-        if not self.calculate_reactions:
-            return {}
-        reactions = np.zeros_like(self.u)
-        reactions[self.fixed] = self.internal_force(self._evaluated)[self.fixed] - \
-                                system["f"][self.fixed]
-        return {f"{name}_react": r \
-                for name, r in self.split(reactions).items()}
+        # TODO(irregular): one n_edof for all elements, i. e. one element type
+        # for the whole mesh. Meshes with different element types need one
+        # Kes array (and edofMat) per element type.
+        n_edof = self.edofMat.shape[1]
+        Kes = np.zeros((self.nel, n_edof, n_edof))
+        f = np.zeros((self.ndof, self.n_rhs))
+        nodal_dofs, nodal_values = [], []
+        for category, i, term in self._iter_terms(kinds=("element", "nodal")):
+            if term["dt_order"] != 0:
+                raise NotImplementedError(f"term {term['name']}: time "
+                                          "derivatives not yet supported.")
+            values = evaluated[(category, i)]["values"]
+            if term["kind"] == "element":
+                rows = self._el_slices[term["row"]]
+                if term["type"] == "matrix":
+                    Kes[:, rows, self._el_slices[term["col"]]] += values
+                elif term["type"] == "rhs":
+                    # one column for all load cases or one per load case
+                    edofs = self.edofMat[:, rows].flatten()
+                    for j in np.arange(self.n_rhs):
+                        np.add.at(f[:, j], edofs,
+                                  values[:, :, min(j, values.shape[2]-1)].flatten())
+                else:
+                    raise ValueError(f"Unknown term type: {term['type']}")
+            else:
+                if term["type"] == "matrix":
+                    nodal_dofs.append(term["dofs"])
+                    nodal_values.append(values)
+                else:
+                    np.add.at(f, term["dofs"], values)
+        self._terms = {"Kes": Kes}
+        nodal = (np.concatenate(nodal_dofs), np.concatenate(nodal_values)) \
+                if nodal_dofs else None
+        K = assemble_global_matrix(structure=self.assembly,
+                                   Kes=Kes,
+                                   el_slices=self._el_slices,
+                                   solver=lin_solver_kw["name"],
+                                   nodal=nodal)
+        return {"K": K,
+                "f": f,
+                "f_int": self.internal_force(evaluated=evaluated)}
 
     def internal_force(self, evaluated: dict) -> np.ndarray:
         """
@@ -554,9 +761,9 @@ class FEMSolver(ProblemSolver):
                 np.add.at(f_int, term["dofs"],
                           ev["values"][:, None] * self.u[term["dofs"]])
                 continue
-            rows = self._eslices[term["row"]]
+            rows = self._el_slices[term["row"]]
             if ev["fint"] is None:
-                fint_el[:, rows] += ev["values"] @ u_el[:, self._eslices[term["col"]]]
+                fint_el[:, rows] += ev["values"] @ u_el[:, self._el_slices[term["col"]]]
             else:
                 fint_el[:, rows] += ev["fint"]
         for j in np.arange(self.u.shape[1]):
@@ -565,242 +772,51 @@ class FEMSolver(ProblemSolver):
                                        minlength=self.ndof)
         return f_int
 
-    def join(self, fields: dict) -> np.ndarray:
+    def apply_constraints(self,
+                          system: dict,
+                          evaluated: dict,
+                          lin_solver_kw: dict) -> dict:
         """
-        Join the fields of this solver to one global vector (see
-        topoptlab.fem_solvers.discretization.join_fields).
-        """
-        return join_fields(layout=self.layout, fields=fields)
-
-    def log_operators(self,
-                      logger: None | BaseLogger = None) -> None:
-        """
-        Log fields, terms per category and the interpolation of the material
-        properties.
+        Pipeline stage 3: split the global system into free and Dirichlet
+        blocks and collect the Dirichlet values.
 
         Parameters
         ----------
-        logger : None or BaseLogger
-            logger.
+        system : dict
+            ``{"K", "f", "f_int"}`` from ``assemble_system``.
+        evaluated : dict
+            evaluated terms from ``collect_terms``.
+        lin_solver_kw : dict
+            linear solver settings. Must contain "name".
 
         Returns
         -------
-        None
+        system : dict
+            ``{"K": K_ff (linear solver format), "K_fd" (scipy), "f":
+            external loads of all dofs, "f_int": internal forces of all dofs
+            at the current iterate, "u_d": Dirichlet values shape
+            (nfixed,n_rhs)}``. See ``split_dirichlet``.
 
         """
-        logger = logger or EmptyLogger()
-        lines = [f"Fields of {type(self).__name__}: {self.fields}",
-                 "Terms:"]
-        for category, term_list in self.terms.items():
-            lines.append(f"  {category}:")
-            for term in term_list:
-                line = f"    {term['name']}: kind={term['kind']}, " \
-                       f"type={term['type']}, row={term['row']}, " \
-                       f"col={term['col']}, computed={sorted(term['computed'])}"
-                if term["kind"] == "element":
-                    line += f", props={term['props']}, " \
-                            f"scaling={term['scaling']}"
-                else:
-                    line += f", ndofs={len(term['dofs'])}"
-                lines.append(line)
-        lines.append("Interpolation of material properties:")
-        for name, spec in self.property_specs.items():
-            call_kw = {k: v for k, v in spec.items() \
-                       if k not in ("func", "func_dx", "depends")}
-            if "depends" in spec:
-                call_kw["depends"] = spec["depends"]
-            lines.append(f"  {name}: func={spec['func'].__name__}, "
-                         f"func_dx={spec['func_dx'].__name__}, "
-                         f"default_kw={call_kw}")
-        logger.info("\n".join(lines))
-        return
-
-    @property
-    def output_keys(self) -> tuple:
-        if self.calculate_reactions:
-            return tuple(self.fieldnames) + \
-                   tuple(f"{name}_react" for name in self.fieldnames)
-        return tuple(self.fieldnames)
-
-    def sensitivity(self,
-                    state: dict = {},
-                    parameters: dict = {},
-                    adjoint: Any = None,
-                    solver_kw: dict = {},
-                    logger: None | BaseLogger = None,
-                    ) -> dict:
-        """
-        Sensitivities of L = obj + lambda^T R with R = f_int(u) - f with
-        regard to the material properties and by the chain rule to xPhys.
-        Each column (load case) of the fields is paired with the same column
-        of the adjoint. Only element terms depend on material properties so
-        far. For linear terms dR/dp = dK/dp u - df/dp, for nonlinear terms
-        dR/dp = df_int/dp (evaluated at the converged state).
-
-        Parameters
-        ----------
-        state : dict
-            fields.
-        parameters : dict
-            design variables / problem parameters. Must contain "xPhys" and
-            "props_dx".
-        adjoint : np.ndarray, shape (ndof,n_rhs)
-            adjoint variables (global vector, see ``join``).
-        solver_kw : dict
-            solver settings.
-        logger : None or BaseLogger
-            logger.
-
-        Returns
-        -------
-        sensitivities : dict
-            ``{"dL_dxPhys": np.ndarray of shape (nel,1),
-            "dL_dprops": dict of np.ndarray of shape (nel,1)}``.
-
-        """
-        u = self.join(state)
-        n_rhs = u.shape[1]
-        u_el = u[self.edofMat]
-        adj_el = adjoint[self.edofMat]
+        # fill in dirichlet values
+        u = np.zeros((self.ndof, self.n_rhs))
+        for category, i, term in self._iter_terms(kinds=("dirichlet",)):
+            u[term["dofs"]] = evaluated[(category, i)]["values"]
+        # apply dirichlet boundary
+        blocks = split_dirichlet(K=system["K"],
+                                 free=self.free,
+                                 fixed=self.fixed,
+                                 blocks=("ff", "fd"),
+                                 storage=self.assembly_mode)
         #
-        dL_dprops = {name: np.zeros((self.nel, 1)) \
-                     for name in self.property_specs}
-        for category, i, term in self._iter_terms(kinds=("element",)):
-            rows = self._eslices[term["row"]]
-            for role, name in term["props"].items():
-                if "state" in term["computed"]:
-                    # derivative of the internal force, single load case
-                    dfe = self._evaluated[(category, i)]["dvalues"][role]
-                    dL_dprops[name][:, 0] += (adj_el[:, rows, 0] * dfe).sum(axis=1)
-                    continue
-                if term["scaling"]:
-                    dcontr = self._ref[(category, i)]
-                else:
-                    dcontr = self._evaluated[(category, i)]["dvalues"][role]
-                for j in np.arange(n_rhs):
-                    if term["type"] == "matrix":
-                        cols = self._eslices[term["col"]]
-                        Ku = (dcontr @ u_el[:, cols, j, None])[:, :, 0]
-                        dL_dprops[name][:, 0] += (adj_el[:, rows, j] * Ku).sum(axis=1)
-                    else:
-                        k = min(j, dcontr.shape[2]-1)
-                        dL_dprops[name][:, 0] -= (adj_el[:, rows, j] * dcontr[:, :, k]).sum(axis=1)
-        # chain rule to xPhys
-        dL_dxPhys = np.zeros((parameters["xPhys"].shape[0], 1), order="F")
-        for name, dL in dL_dprops.items():
-            dL_dxPhys += dL * parameters["props_dx"][name]
-        return {"dL_dxPhys": dL_dxPhys,
-                "dL_dprops": dL_dprops}
-
-    def setup_bc(self, bc: Callable | dict) -> None:
-        """
-        Evaluate and canonicalize the boundary conditions of all fields.
-        Creates the static constraint structure (``fixed``, ``free``), adds
-        the boundary condition terms to the categories "source",
-        "boundary" and "constraint" (see
-        topoptlab.fem_solvers.bc_routines.bc_terms) and sets the initial
-        state ``u`` and the nodal loads ``f`` (global numbering).
-
-        Parameters
-        ----------
-        bc : callable or dict
-            boundary conditions (see class docstring).
-
-        Returns
-        -------
-        None
-
-        """
-        if callable(bc):
-            bc = {self.fieldname: bc}
-        bcs = {name: canonicalize_bc(bc[name](nelx=self.nelx,
-                                              nely=self.nely,
-                                              nelz=self.nelz,
-                                              ndof=self.field_ndof[name]),
-                                     ndof=self.field_ndof[name])
-               for name in self.fieldnames}
-        # fields with one column are broadcast to all load cases
-        self.n_rhs = max(b["u"].shape[1] for b in bcs.values())
-        self.constraints = create_constraints(bcs=bcs, layout=self.layout)
-        self.fixed = self.constraints["fixed"]
-        self.free = self.constraints["free"]
-        for category, term_list in bc_terms(bcs=bcs,
-                                            layout=self.layout,
-                                            n_rhs=self.n_rhs).items():
-            self.terms.setdefault(category, []).extend(term_list)
-        # initial state (incl. Dirichlet values) and nodal loads
-        self.u = np.zeros((self.ndof, self.n_rhs))
-        self.f = np.zeros((self.ndof, self.n_rhs))
-        for name, b in bcs.items():
-            self.u[self._dslices[name]] = b["u"]
-            self.f[self._dslices[name]] = b["f"]
-        return
-
-    def setup_discretization(self) -> None:
-        """
-        Create the discretization for the mesh in ``self.mesh``: indexing of
-        the solver (``_create_indexing``), DOF layout of all fields and
-        assembly structure (see topoptlab.fem_solvers.discretization).
-
-        Returns
-        -------
-        None
-
-        """
-        self.nelx = self.mesh["nelx"]
-        self.nely = self.mesh["nely"]
-        self.nelz = self.mesh["nelz"]
-        self.nel = self.mesh["n_el"]
-        self.l = element_size(self.mesh)
-        indexing = self._create_indexing()
-        self.edofMats = indexing["edofMats"]
-        self.layout = create_dof_layout(self.edofMats)
-        self.ndof = self.layout["ndof"]
-        self.field_ndof = self.layout["field_ndof"]
-        self.edofMat = self.layout["edofMat"]
-        self._dslices = self.layout["dslices"]
-        self._eslices = self.layout["eslices"]
-        self.assembly = create_assembly_structure(indices=indexing["indices"],
-                                                  layout=self.layout,
-                                                  mode=self.assembly_mode)
-        return
-
-    def setup_terms(self, interpol_kw: dict) -> None:
-        """
-        Reference element contributions of the scaling element terms, the
-        reference element matrix of the main property (``_KE0``, used by the
-        objectives) and the interpolation specs of all material properties
-        (``property_specs``).
-
-        Parameters
-        ----------
-        interpol_kw : dict
-            per property overrides of the default interpolation.
-
-        Returns
-        -------
-        None
-
-        """
-        self._ref = {(category, i): term["func"](ndim=self.ndim, l=self.l,
-                                                 **term["kw"]) \
-                     for category, i, term in self._iter_terms(kinds=("element",)) \
-                     if term["scaling"] and "state" not in term["computed"]}
-        self._KE0 = None
-        for category, i, term in self._iter_terms(kinds=("element",)):
-            if term["type"] == "matrix" and term["scaling"] and \
-               "state" not in term["computed"] and \
-               self.default_interpol_props[0] in term["props"].values():
-                self._KE0 = self._ref[(category, i)][0]
-                break
-        self.property_specs = {}
-        for _, _, term in self._iter_terms(kinds=("element",)):
-            for role, name in term["props"].items():
-                spec = dict(term["interpol"][role])
-                if name in interpol_kw:
-                    spec.update(interpol_kw[name])
-                self.property_specs[name] = spec
-        return
+        return {"K": convert_matrix(K=blocks["ff"],
+                                    solver=lin_solver_kw["name"]),
+                "K_fd": blocks["fd"],
+                "f": system["f"],
+                "f_int": system["f_int"],
+                "u_d": u[self.fixed]}
+                
+    # solution of the problem (linear, nonlinear)
 
     def solve(self,
               system: dict = {},
@@ -1054,12 +1070,7 @@ class FEMSolver(ProblemSolver):
                          lin_solver_kw=lin_solver_kw)
         return system
 
-    def split(self, u: np.ndarray) -> dict:
-        """
-        Split a global vector into the fields of this solver (see
-        topoptlab.fem_solvers.discretization.split_fields).
-        """
-        return split_fields(layout=self.layout, u=u)
+    # secondary problems (adjoint, sensitivities)
 
     def adjoint(self,
                 rhs: Any = None,
@@ -1117,3 +1128,120 @@ class FEMSolver(ProblemSolver):
             P=self._precond,
             logger=logger)
         return {f"adj_{name}": a for name, a in self.split(adj).items()}
+
+    def sensitivity(self,
+                    state: dict = {},
+                    parameters: dict = {},
+                    adjoint: Any = None,
+                    solver_kw: dict = {},
+                    logger: None | BaseLogger = None,
+                    ) -> dict:
+        """
+        Sensitivities of L = obj + lambda^T R with R = f_int(u) - f with
+        regard to the material properties and by the chain rule to xPhys.
+        Each column (load case) of the fields is paired with the same column
+        of the adjoint. Only element terms depend on material properties so
+        far. For linear terms dR/dp = dK/dp u - df/dp, for nonlinear terms
+        dR/dp = df_int/dp (evaluated at the converged state).
+
+        Parameters
+        ----------
+        state : dict
+            fields.
+        parameters : dict
+            design variables / problem parameters. Must contain "xPhys" and
+            "props_dx".
+        adjoint : np.ndarray, shape (ndof,n_rhs)
+            adjoint variables (global vector, see ``join``).
+        solver_kw : dict
+            solver settings.
+        logger : None or BaseLogger
+            logger.
+
+        Returns
+        -------
+        sensitivities : dict
+            ``{"dL_dxPhys": np.ndarray of shape (nel,1),
+            "dL_dprops": dict of np.ndarray of shape (nel,1)}``.
+
+        """
+        u = self.join(state)
+        n_rhs = u.shape[1]
+        u_el = u[self.edofMat]
+        adj_el = adjoint[self.edofMat]
+        #
+        dL_dprops = {name: np.zeros((self.nel, 1)) \
+                     for name in self.property_specs}
+        for category, i, term in self._iter_terms(kinds=("element",)):
+            rows = self._el_slices[term["row"]]
+            for role, name in term["props"].items():
+                if "state" in term["computed"]:
+                    # derivative of the internal force, single load case
+                    dfe = self._evaluated[(category, i)]["dvalues"][role]
+                    dL_dprops[name][:, 0] += (adj_el[:, rows, 0] * dfe).sum(axis=1)
+                    continue
+                if term["scaling"]:
+                    dcontr = self._ref[(category, i)]
+                else:
+                    dcontr = self._evaluated[(category, i)]["dvalues"][role]
+                for j in np.arange(n_rhs):
+                    if term["type"] == "matrix":
+                        cols = self._el_slices[term["col"]]
+                        Ku = (dcontr @ u_el[:, cols, j, None])[:, :, 0]
+                        dL_dprops[name][:, 0] += (adj_el[:, rows, j] * Ku).sum(axis=1)
+                    else:
+                        k = min(j, dcontr.shape[2]-1)
+                        dL_dprops[name][:, 0] -= (adj_el[:, rows, j] * dcontr[:, :, k]).sum(axis=1)
+        # chain rule to xPhys
+        dL_dxPhys = np.zeros((parameters["xPhys"].shape[0], 1), order="F")
+        for name, dL in dL_dprops.items():
+            dL_dxPhys += dL * parameters["props_dx"][name]
+        return {"dL_dxPhys": dL_dxPhys,
+                "dL_dprops": dL_dprops}
+                
+    # postprocessing and export
+
+    def derived_quantities(self, system: dict) -> dict:
+        """
+        Pipeline stage 5: quantities derived from the solution. So far the
+        reactions at the Dirichlet degrees of freedom (if
+        ``calculate_reactions``)
+
+            r_d = R_d(u) = f_int,d(u) - f_d .
+
+        Parameters
+        ----------
+        system : dict
+            system from ``solve_discrete_system``.
+
+        Returns
+        -------
+        derived : dict
+            ``{"<fieldname>_react": np.ndarray of shape (ndof_field,n_rhs)}``
+            for each field (zero at the free degrees of freedom) or empty.
+
+        """
+        if not self.calculate_reactions:
+            return {}
+        reactions = np.zeros_like(self.u)
+        reactions[self.fixed] = self.internal_force(self._evaluated)[self.fixed] - \
+                                system["f"][self.fixed]
+        return {f"{name}_react": r \
+                for name, r in self.split(reactions).items()}
+
+    @property
+    def output_keys(self) -> tuple:
+        """
+        Keys of the dictionary returned by ``solve``.
+
+        Returns
+        -------
+        output_keys : tuple of str
+            field names and, if ``calculate_reactions``, the reactions
+            ``"<fieldname>_react"``.
+
+        """
+        if self.calculate_reactions:
+            return tuple(self.fieldnames) + \
+                   tuple(f"{name}_react" for name in self.fieldnames)
+        return tuple(self.fieldnames)

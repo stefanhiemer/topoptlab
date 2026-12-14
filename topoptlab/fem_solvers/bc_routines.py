@@ -260,10 +260,10 @@ def create_constraints(bcs: dict, layout: dict) -> dict:
     """
     # fields are consecutive blocks, so sorted and unique stays
     return {"fixed": np.concatenate([bcs[name]["fixed"] + \
-                                     layout["dslices"][name].start \
+                                     layout["globdofs_slices"][name].start \
                                      for name in layout["names"]]),
             "free": np.concatenate([bcs[name]["free"] + \
-                                    layout["dslices"][name].start \
+                                    layout["globdofs_slices"][name].start \
                                     for name in layout["names"]])}
 
 def bc_terms(bcs: dict, layout: dict, n_rhs: int) -> dict:
@@ -300,7 +300,7 @@ def bc_terms(bcs: dict, layout: dict, n_rhs: int) -> dict:
     common = {"props": {}, "computed": set(), "dt_order": 0}
     for name in layout["names"]:
         b = bcs[name]
-        offset = layout["dslices"][name].start
+        offset = layout["globdofs_slices"][name].start
         loaded = np.flatnonzero(np.any(b["f"] != 0., axis=1))
         if loaded.size:
             terms["source"].append({"name": "nodal_loads",

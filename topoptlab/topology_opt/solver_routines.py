@@ -16,6 +16,7 @@ import numpy as np
 from topoptlab.log_utils import BaseLogger
 # 
 from topoptlab.problem_solver import ProblemSolver
+from topoptlab.fem_solvers.fem_solver import FEMSolver
 from topoptlab.linear_solvers import res_norm
 from topoptlab.block_assembly import (assemble_global_block_system,
                                       solve_global_block_system,
@@ -81,11 +82,11 @@ def initialize_problems(problems: list[Callable | list[Callable]],
         raise ValueError("Each problem needs a boundary condition. ",
                          "len(bcs) != len(problems): ", 
                          len(bcs), len(problems))
-    # TODO: compare the indexing between solvers (FEMSolver._compare_indexing)
-    # to avoid building redundant edofMats: solvers whose edofMat
-    # descriptions (element family, cell type, order, dofs per node) are
-    # identical get a reference to the edofMat of the first solver that
-    # created it instead of building their own.
+    # FEM solvers created so far. Identical edofMats of later solvers are
+    # replaced by references to the ones of earlier solvers (see
+    # FEMSolver._compare_indexing). TODO: pass the earlier solvers to the
+    # constructor to not build the redundant edofMats in the first place.
+    fem_solvers = []
     for i,problem in enumerate(problems):
         #
         if isinstance(problem, list) and all([callable(item) for item in problem]):
@@ -112,6 +113,13 @@ def initialize_problems(problems: list[Callable | list[Callable]],
             raise TypeError("After initialization problems should be a list of ProblemSolvers or ",
                             f"a list-of-lists of ProblemSolvers. type at index {i}: ",
                             type(problems[i]))
+        #
+        for solver in (problems[i] if isinstance(problems[i], list) \
+                       else [problems[i]]):
+            if isinstance(solver, FEMSolver):
+                for other in fem_solvers:
+                    solver._compare_indexing(other)
+                fem_solvers.append(solver)
     return problems
 
 def solver_loop(problems: list,

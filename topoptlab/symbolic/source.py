@@ -17,12 +17,21 @@ def source(ndim : int,
            return_integrand : bool = False,
            backend : str = "sympy") -> MatrixFunction:
     """
-    Symbolically compute the mass matrix.
+    Symbolically compute the element vector of a volumetric source h of a
+    scalar field (e. g. a heat source)
+
+        f_e = int N^T h dOmega
+
+    where N are the shape functions.
 
     Parameters
     ----------
     ndim : int
         number of spatial dimensions. Must be between 1 and 3.
+    volume_source : None or symfem.functions.ScalarFunction
+        source strength h of shape (1,1). May depend on the spatial
+        coordinates x, which are the coordinates of the reference element.
+        If None, a constant source is generated from the symbol b1.
     element_type : str
         type of element.
     order : int
@@ -36,8 +45,8 @@ def source(ndim : int,
 
     Returns
     -------
-    source vector : MatrixFunction
-        symbolic stiffness matrix as list of lists .
+    fe : symfem.functions.MatrixFunction
+        symbolic source vector of shape (n_nodes,1).
 
     """
     #
@@ -62,5 +71,4 @@ def source(ndim : int,
                                      dummy_vars=t, 
                                      parallel=None, 
                                      symmetry=False,
-                                     backend=backend), 
-                           symmetry=True)
+                                     backend=backend))
