@@ -162,3 +162,35 @@ def test_driver():
     _, _, xPhys_old, obj_old = main_old(output_kw=output_kw, **common)
     assert_allclose(xPhys_new, xPhys_old, atol=1e-9)
     assert_allclose(obj_new, obj_old, rtol=1e-9)
+
+def test_homogenization_solid():
+    """
+    Periodic unit cell under unit strains (pbc, strain_uniform, singlenode):
+    the homogenized stiffness tensor of the solid cell is the stiffness
+    tensor of the material, that of a random design lies below the Voigt
+    bound.
+    """
+    from topoptlab.example_bc.lin_elast import singlenode
+    from topoptlab.objectives import _homogenized_tensor_flux
+    mesh = create_mesh(nelx=6, nely=5, nelz=None)
+    solver = LinearElasticity(mesh=mesh, bc=singlenode, pbc=True,
+                              body_forces_kw={"strain_uniform": np.eye(3)})
+    # imposed element displacements of eps_xx, eps_yy, gamma_xy
+    xe = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])/2
+    x, y, zero = xe[:, 0], xe[:, 1], np.zeros(4)
+    u0 = np.column_stack([np.column_stack([x, zero]).ravel(),
+                          np.column_stack([zero, y]).ravel(),
+                          np.column_stack([y/2, x/2]).ravel()])
+    rng = np.random.default_rng(0)
+    for xPhys in [np.ones((30, 1)), rng.uniform(0.1, 1., (30, 1))]:
+        state, parameters = solve(solver, xPhys)
+        A = parameters["props"]["E"].ravel()
+        CH = _homogenized_tensor_flux(u=state["u"], u0=u0,
+                                      edofMat=solver.edofMat,
+                                      KE=solver._KE0, A=A,
+                                      cellVolume=mesh["cellVolume"],
+                                      mask=np.ones((3, 3), dtype=bool))[0]
+        if np.all(xPhys == 1.):
+            assert_allclose(CH, solver.C[0], atol=1e-12)
+        else:
+            assert np.all(np.linalg.eigvalsh(A.mean()*solver.C[0] - CH) > 0)

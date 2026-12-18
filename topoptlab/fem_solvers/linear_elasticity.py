@@ -9,6 +9,8 @@ from topoptlab.fem_solvers.fem_solver import FEMSolver
 from topoptlab.fem import create_edofMat_from_nodes
 from topoptlab.elements.bilinear_quadrilateral import create_edofMat as create_edofMat2d
 from topoptlab.elements.trilinear_hexahedron import create_edofMat as create_edofMat3d
+from topoptlab.elements.bilinear_quadrilateral import apply_pbc as apply_pbc2d
+from topoptlab.elements.trilinear_hexahedron import apply_pbc as apply_pbc3d
 from topoptlab.fem_solvers.operators import elasticity_operator, \
                                             strain_operator, \
                                             bodyforce_operator, \
@@ -145,6 +147,11 @@ class LinearElasticity(FEMSolver):
         if True (default), use plane-stress formulation (2D only).
     order : int
         polynomial order of element. Only 1 implemented.
+    pbc : bool or tuple of bool
+        periodic boundary conditions per spatial direction (a single bool
+        applies to all directions). Implemented by re-labelling the degrees
+        of freedom of the opposite boundary nodes, so only for regular
+        meshes.
     assembly_mode : str
         "full" or "lower" (exploits symmetry).
     interpol_kw : dict
@@ -194,6 +201,7 @@ class LinearElasticity(FEMSolver):
                  thermal_expansion: bool = False,
                  plane_stress: bool = True,
                  order: int = 1,
+                 pbc: bool | tuple[bool, ...] = False,
                  assembly_mode: str = "full",
                  interpol_kw: dict = {},
                  material_kw: dict | list[dict] = {"Young's modulus": 1.0,
@@ -230,6 +238,7 @@ class LinearElasticity(FEMSolver):
         self.ndim = ndim
         self.plane_stress = plane_stress
         self.fieldname = fieldname
+        self.pbc = (pbc,)*ndim if isinstance(pbc, bool) else tuple(pbc)
         self.log_material_properties(logger=logger)
         # terms of the weak form per category
         terms = {"core": [elasticity_operator(field=fieldname,
@@ -290,8 +299,9 @@ class LinearElasticity(FEMSolver):
         """
         edofMat of the field of this solver (Lagrange, order 1, C0 on
         quadrilaterals / hexahedra). Regular meshes use the create_edofMat
-        routines of the elements, irregular meshes the node numbers of the
-        mesh. See FEMSolver._create_edofMats.
+        routines of the elements plus periodic boundary conditions by
+        re-labelling, irregular meshes the node numbers of the mesh. See
+        FEMSolver._create_edofMats.
         """
         field = self.fields[0]
         if (field["family"], field["order"], field["continuity"]) != \
@@ -305,7 +315,21 @@ class LinearElasticity(FEMSolver):
                                      nely=self.nely,
                                      nelz=self.nelz,
                                      nnode_dof=self.ndim)[0]
+            # periodic boundary conditions by re-labelling
+            if any(self.pbc):
+                apply_pbc = {2: apply_pbc2d,
+                             3: apply_pbc3d}[self.ndim]
+                edofMat = apply_pbc(edofMat=edofMat,
+                                    pbc=self.pbc,
+                                    nelx=self.nelx,
+                                    nely=self.nely,
+                                    nelz=self.nelz,
+                                    nnode_dof=self.ndim)
         else:
+            if any(self.pbc):
+                raise NotImplementedError("Periodic boundary conditions on "
+                                          "irregular meshes need their own "
+                                          "routine.")
             edofMat = create_edofMat_from_nodes(nodes=self.mesh["elnodes"],
                                                 nnode_dof=self.ndim)
         return {self.fieldname: edofMat}

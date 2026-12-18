@@ -7,7 +7,7 @@ from multiprocessing import Pool, cpu_count
 
 from tqdm import tqdm
 
-from sympy import symbols, Symbol, Function, Inverse, Trace,\
+from sympy import symbols, Symbol, Function, Trace,\
                   factor_terms, sympify, Integer, Float, expand,\
                   Rational, igcd, ilcm
 from sympy.core.expr import Expr
@@ -1184,8 +1184,8 @@ def inverse(A: MatrixFunction,
     #
     size = A.shape[0]
     if size > 3:
-        raise warn("This function is intended for size(M) < 4. ",
-                   "Might get very slow otherwise.")
+        warn("This function is intended for size(M) < 4. "
+             "Might get very slow otherwise.")
     if Adet is None:
         Adet = A.det()
     # 
@@ -1210,7 +1210,7 @@ def inverse(A: MatrixFunction,
         Ainv[2][1] = -(A[0][0]*A[2][1] - A[0][1]*A[2][0]) / Adet
         Ainv[2][2] = (A[0][0]*A[1][1] - A[0][1]*A[1][0]) / Adet
     else:
-        Ainv = Inverse(A.as_sympy()).simplify()
+        Ainv = A.as_sympy().inv().tolist()
     return MatrixFunction(Ainv)
 
 def det(M: MatrixFunction) -> MatrixFunction:

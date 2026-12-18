@@ -419,6 +419,84 @@ def inverse_homogenization_flux_control(u: np.ndarray,
     dobj = dA / cellVolume * np.einsum('nij,ij->n', M, G)
     return obj, dobj, None
 
+def homogenized_tensor_entry(u: np.ndarray,
+                             u0: np.ndarray,
+                             edofMat: np.ndarray,
+                             KE: np.ndarray,
+                             cellVolume: float,
+                             xPhys: np.ndarray,
+                             matinterpol: Callable,
+                             matinterpol_dx: Callable,
+                             matinterpol_kw: dict,
+                             entry: tuple[int, int],
+                             obj: float,
+                             **kwargs: Any
+                             ) -> tuple[float,np.ndarray,None]:
+    """
+    One entry CH[i,j] of the homogenized flux-gradient tensor (elastic
+    stiffness, thermal/electrical conductivity, ...) of a periodic unit cell
+    and its sensitivities (see _homogenized_tensor_flux), e. g. as
+    constraint CH[i,j] = CH0[i,j] when minimizing the volume as in
+
+    Sigmund, Ole. "Materials with prescribed constitutive parameters: an
+    inverse homogenization problem." International Journal of Solids and
+    Structures 31.17 (1994): 2313-2329.
+
+    All load cases are treated in a single call, so the sensitivities are
+    returned element-wise and the self-adjoint flag is None. Valid only if
+    the governing equation is purely div(A grad u) = 0.
+
+    Parameters
+    ----------
+    u : np.ndarray, shape (ndof, n_lc)
+        periodic solutions of all load cases.
+    u0 : np.ndarray, shape (nedof, n_lc)
+        imposed element field of all load cases.
+    edofMat : np.ndarray, shape (nel, nedof)
+        element degree of freedom matrix (periodic).
+    KE : np.ndarray, shape (nedof, nedof)
+        element stiffness/conductivity matrix of the unscaled material.
+    cellVolume : float
+        volume (area in 2D) of the unit cell.
+    xPhys : np.ndarray, shape (nel, n_mat)
+        physical densities.
+    matinterpol : callable
+        callable for material interpolation.
+    matinterpol_dx : callable
+        derivative of matinterpol with respect to xPhys.
+    matinterpol_kw : dict
+        dictionary containing the arguments for the material interpolation.
+    entry : tuple of int
+        indices (i,j) of the entry of CH.
+    obj : float
+        value the entry is added to (constraint / objective function).
+
+    Returns
+    -------
+    obj : float
+        obj + CH[i,j].
+    dobj : np.ndarray, shape (nel)
+        sensitivities of CH[i,j] with respect to xPhys.
+    selfadjoint : None
+        sensitivities are returned directly, no adjoint problem.
+
+    """
+    i, j = entry
+    mask = np.zeros((u0.shape[1], u0.shape[1]), dtype=bool)
+    mask[i, j] = mask[j, i] = True
+    # interpolated material property and its derivative
+    A = matinterpol(xPhys,**matinterpol_kw)[:,0]
+    dA = matinterpol_dx(xPhys,**matinterpol_kw)[:,0]
+    # homogenized tensor and element energies
+    CH, M = _homogenized_tensor_flux(u=u,
+                                     u0=u0,
+                                     edofMat=edofMat,
+                                     KE=KE,
+                                     A=A,
+                                     cellVolume=cellVolume,
+                                     mask=mask)
+    return obj + CH[i, j], dA / cellVolume * M[:, i, j], None
+
 def stress_pnorm(u: np.ndarray,
                  i: int,
                  edofMat: np.ndarray,

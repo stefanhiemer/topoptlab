@@ -20,7 +20,7 @@ def neohookean_engdensity(F : None | MatrixFunction = None,
     """
     Return elastic energy density for Neo-Hookean material defined as 
     
-        engdensity = h/2*ln(det(F))**2 + mu*((tr(C) - 3)/2 - ln(det(F))) 
+        engdensity = h/2*ln(det(F))**2 + mu*((tr(C) - ndim)/2 - ln(det(F))) 
     
     where F is the deformation gradient in matrix notation, C the
     Cauchy–Green deformation tensor, h and mu are the Lame constants, and 
@@ -61,7 +61,7 @@ def neohookean_engdensity(F : None | MatrixFunction = None,
     elif isinstance(Fdet,ScalarFunction):
         Fdet = Fdet.as_sympy()
     #
-    C = cauchy_strain(ndim=ndim,
+    C = cauchy_strain(ndim=F.shape[0],
                       F=F)
     # first Lame constant 
     if h is None:
@@ -69,7 +69,7 @@ def neohookean_engdensity(F : None | MatrixFunction = None,
     # second Lame constant
     if mu is None:
         mu =  Symbol("mu")
-    return ScalarFunction( h/2*ln( Fdet )**2 + mu*( Rational(1,2)*( trace(C,mode="sympy")-3) - ln(Fdet))  )
+    return ScalarFunction( h/2*ln( Fdet )**2 + mu*( Rational(1,2)*( trace(C,mode="sympy")-C.shape[0]) - ln(Fdet))  )
 
 def neohookean_2pk(F : None | MatrixFunction = None,
                    h : None | Symbol | ScalarFunction = None,

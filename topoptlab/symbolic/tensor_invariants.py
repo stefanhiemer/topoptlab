@@ -41,8 +41,12 @@ def principal_invariants(A: MatrixFunction) -> tuple:
 
 def main_invariants(A: MatrixFunction) -> tuple:
     """
-    Return the main tensor invariants `I` of MatrixFunction `A` expressed in 
-    terms of the principal invariants. Works only for dim(A) <= 3.
+    Return the main tensor invariants `J` of MatrixFunction `A` 
+
+        J_k = tr(A^k)
+
+    expressed in terms of the principal invariants. Works only for 
+    dim(A) <= 3.
 
     Parameters
     ----------
@@ -64,7 +68,8 @@ def main_invariants(A: MatrixFunction) -> tuple:
     if ndim == 1:
         return (A[0, 0],)
     elif ndim == 2:
-        return trace(A), A.det()
+        I1, I2 = principal_invariants(A)
+        return I1, I1**2 - 2*I2
     elif ndim == 3:
         I1, I2, I3 = principal_invariants(A)
         J1 = I1

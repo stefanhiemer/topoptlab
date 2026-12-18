@@ -41,10 +41,15 @@ def stvenant_engdensity(E : None | MatrixFunction = None,
     """
     #
     if E is None and F is not None:
-        E = lagrangian_strain(ndim=ndim,
+        E = lagrangian_strain(ndim=None,
                               F=F)
-    #
-    if E is None and c is None and ndim is None:
+    # number of spatial dimensions from E (or c), argument only as fallback
+    if E is not None:
+        ndim = E.shape[0] if E.shape[0] == E.shape[1] else \
+               {1: 1, 3: 2, 6: 3}[E.shape[0]]
+    elif c is not None:
+        ndim = {1: 1, 3: 2, 6: 3}[c.shape[0]]
+    elif ndim is None:
         raise ValueError("All arguments are none. ",
                          "Either ndim must be an integer or the other two "
                          "arguments must be given.")
@@ -97,10 +102,15 @@ def stress_2pk(E : None | MatrixFunction =  None,
     """
     #
     if E is None and F is not None:
-        E = lagrangian_strain(ndim=ndim,
+        E = lagrangian_strain(ndim=None,
                               F=F)
-    #
-    if E is None and c is None and ndim is None:
+    # number of spatial dimensions from E (or c), argument only as fallback
+    if E is not None:
+        ndim = E.shape[0] if E.shape[0] == E.shape[1] else \
+               {1: 1, 3: 2, 6: 3}[E.shape[0]]
+    elif c is not None:
+        ndim = {1: 1, 3: 2, 6: 3}[c.shape[0]]
+    elif ndim is None:
         raise ValueError("All arguments are none. ",
                          "Either ndim must be an integer or the other two "
                          "arguments must be given.")
@@ -151,10 +161,15 @@ def stress_1pk(F : None | MatrixFunction,
     """
     #
     if E is None and F is not None:
-        E = lagrangian_strain(ndim=ndim,
+        E = lagrangian_strain(ndim=None,
                               F=F)
-    #
-    if E is None and c is None and ndim is None:
+    # number of spatial dimensions from E (or c), argument only as fallback
+    if E is not None:
+        ndim = E.shape[0] if E.shape[0] == E.shape[1] else \
+               {1: 1, 3: 2, 6: 3}[E.shape[0]]
+    elif c is not None:
+        ndim = {1: 1, 3: 2, 6: 3}[c.shape[0]]
+    elif ndim is None:
         raise ValueError("All arguments are none. ",
                          "Either ndim must be an integer or the other two "
                          "arguments must be given.")
@@ -212,10 +227,15 @@ def stvenant_cauchy(F : None | MatrixFunction,
     """
     #
     if E is None and F is not None:
-        E = lagrangian_strain(ndim=ndim,
+        E = lagrangian_strain(ndim=None,
                               F=F)
-    #
-    if E is None and c is None and ndim is None:
+    # number of spatial dimensions from E (or c), argument only as fallback
+    if E is not None:
+        ndim = E.shape[0] if E.shape[0] == E.shape[1] else \
+               {1: 1, 3: 2, 6: 3}[E.shape[0]]
+    elif c is not None:
+        ndim = {1: 1, 3: 2, 6: 3}[c.shape[0]]
+    elif ndim is None:
         raise ValueError("All arguments are none. ",
                          "Either ndim must be an integer or the other two "
                          "arguments must be given.")
@@ -237,7 +257,8 @@ def stvenant_cauchy(F : None | MatrixFunction,
                                       F=F,
                                       c=c,
                                       ndim=ndim), 
-                          F=F)
+                          F=F,
+                          Fdet=Fdet)
 
 def consttensor_2pk(c : MatrixFunction,
                     **kwargs: Any) -> MatrixFunction:

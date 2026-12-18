@@ -326,3 +326,28 @@ def test_integrate_separated_factor():
     assert all(is_equal(M[i][j].as_sympy()*factor, full[i][j].as_sympy()) \
                for i in range(4) for j in range(4))
     return
+
+from sympy import Matrix
+from topoptlab.symbolic.matrix_utils import inverse
+
+@pytest.mark.parametrize('rows',
+                         [[[2]],
+                          [[2, 1], [0, 3]],
+                          [[2, 1, 0], [0, 3, 1], [1, 0, 4]],
+                          [[2, 1, 0, 0], [0, 3, 0, 1], [1, 0, 4, 0],
+                           [0, 0, 1, 5]]])
+
+def test_inverse(rows):
+    """
+    Explicit adjugate formulas for size <= 3, sympy inverse (with warning)
+    for larger matrices.
+    """
+    A = MatrixFunction(rows)
+    if len(rows) > 3:
+        with pytest.warns(UserWarning):
+            Ainv = inverse(A)
+    else:
+        Ainv = inverse(A)
+    assert Matrix(Ainv.as_sympy())*Matrix(A.as_sympy()) == \
+           Matrix.eye(len(rows))
+    return
