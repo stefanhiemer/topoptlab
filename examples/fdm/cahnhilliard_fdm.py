@@ -12,6 +12,7 @@ def cahn_hilliard_fdm(ndim=2, grid_size=128,
                       n_steps=1000,
                       display=True,
                       seed=0,
+                      c0=0.,
                       dtype=np.float32):
     """
     Solves the Cahn-Hilliard equation using finite differences via operator 
@@ -33,6 +34,16 @@ def cahn_hilliard_fdm(ndim=2, grid_size=128,
         mobility 
     n_steps : int 
         number of time steps
+    display : bool
+        if True, plot the concentration field during the simulation (2D).
+    seed : int
+        random seed for the initial condition.
+    c0 : float
+        mean concentration (conserved). c0 = 0 (critical quench) gives a
+        bicontinuous structure, off-critical values inside the spinodal
+        (|c0| < 1/sqrt(3)) droplets of the minority phase.
+    dtype : type
+        floating point type of the fields.
 
     Returns
     -------
@@ -54,7 +65,7 @@ def cahn_hilliard_fdm(ndim=2, grid_size=128,
         c = np.random.rand(grid_size, grid_size, grid_size) * 0.01
     else:
         raise ValueError("Only 2D and 3D cases are supported.")
-    c = (c - c.mean()).astype(dtype)
+    c = (c - c.mean() + c0).astype(dtype)
     # time-stepping loop
     mu = np.zeros(c.shape,dtype=dtype)
     for step in np.arange(n_steps):
