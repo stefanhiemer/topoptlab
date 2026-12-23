@@ -64,7 +64,7 @@ def test_gradient(material_kw, solver_kw):
     nelx, nely = 6, 5
     solver = LinearElasticity(mesh=create_mesh(nelx=nelx, nely=nely, nelz=None),
                               bc=cantilever_2d_twoloads,
-                              material_kw=material_kw, **solver_kw)
+                              material_kw=material_kw, **solver_kw).discretize()
     rng = np.random.default_rng(0)
     xPhys = rng.uniform(0.2, 1., (nelx*nely, 1))
     l = rng.uniform(-1., 1., (solver.ndof, 1))
@@ -109,7 +109,7 @@ def test_heatexpansion_follows_stiffness():
                                   thermal_expansion=True,
                                   thermal_expansion_kw={"thermal expansion tensor": np.eye(2)*1e-2,
                                                         "delta_T": 1.},
-                                  interpol_kw={"E": {"func": func}})
+                                  interpol_kw={"E": {"func": func}}).discretize()
         props, _ = evaluate_properties(property_specs=solver.property_specs,
                                        xPhys=xPhys,
                                        default_props=solver.default_interpol_props)
@@ -137,7 +137,7 @@ def test_lower_assembly(ndim, bc):
     for mode, lin_solver in [("full", "scipy-direct"),
                              ("lower", "cvxopt-cholmod")]:
         solver = LinearElasticity(mesh=create_mesh(nelx=nelx, nely=nely, nelz=nelz),
-                                  bc=bc, assembly_mode=mode)
+                                  bc=bc, assembly_mode=mode).discretize()
         state, _ = solve(solver, xPhys, lin_solver=lin_solver)
         fields.append(state["u"])
     assert_allclose(fields[0], fields[1], rtol=1e-8)
@@ -174,7 +174,7 @@ def test_homogenization_solid():
     from topoptlab.objectives import _homogenized_tensor_flux
     mesh = create_mesh(nelx=6, nely=5, nelz=None)
     solver = LinearElasticity(mesh=mesh, bc=singlenode, pbc=True,
-                              body_forces_kw={"strain_uniform": np.eye(3)})
+                              body_forces_kw={"strain_uniform": np.eye(3)}).discretize()
     # imposed element displacements of eps_xx, eps_yy, gamma_xy
     xe = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])/2
     x, y, zero = xe[:, 0], xe[:, 1], np.zeros(4)

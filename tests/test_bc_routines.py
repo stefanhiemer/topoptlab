@@ -147,7 +147,7 @@ def test_springs_as_robin() -> None:
     xPhys = np.random.default_rng(0).uniform(0.1, 1., (8*5, 1))
     states = [_solve(LinearElasticity(mesh=create_mesh(nelx=8, nely=5,
                                                        nelz=None),
-                                      bc=bc, material_kw=material_kw),
+                                      bc=bc, material_kw=material_kw).discretize(),
                      xPhys)["u"] for bc in (forceinverter_2d, as_dict)]
     assert_allclose(states[0], states[1])
     assert np.abs(states[0]).max() > 0.

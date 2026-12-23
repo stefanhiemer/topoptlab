@@ -129,7 +129,8 @@ if __name__ == "__main__":
     files = ["cahnhilliard_microstructure.png",
              "cahnhilliard_droplets.png",
              "random_noise_microstructure.png",
-             "voronoi_microstructure.png"]
+             "voronoi_microstructure.png",
+             "voronoi_anisotropic.png"]
     if len(sys.argv) > 1:
         files = sys.argv[1:]
     #

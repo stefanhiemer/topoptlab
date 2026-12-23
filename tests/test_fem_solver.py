@@ -4,12 +4,14 @@ from numpy.testing import assert_allclose
 import pytest
 
 from topoptlab.fem_solvers.fem_solver import FEMSolver
-from topoptlab.fem_solvers.discretization import compare_discretizations
+from topoptlab.problem_solver import compare_discretizations, communicate
 from topoptlab.fem_solvers.heat_equation import HeatEquation
+from topoptlab.fem_solvers.linear_elasticity import LinearElasticity
 from topoptlab.fem_solvers.operators import conduction_operator
 from topoptlab.topology_opt.properties import evaluate_properties
 from topoptlab.topology_opt.mesh import create_mesh
 from topoptlab.example_bc.heat_conduction import heatplate_2d
+from topoptlab.example_bc.lin_elast import mbb_2d
 from topoptlab.elements.mass_scalar_2d import lm_mass_2d
 from topoptlab.material_interpolation import simp, simp_dx
 
@@ -36,7 +38,7 @@ def test_order():
         FEMSolver(mesh=create_mesh(nelx=2, nely=2, nelz=None), bc=heatplate_2d,
                   terms={"core": [conduction_operator(field="T", k=np.eye(2))]},
                   fields=[{"name": "T", "ncomp": 1, "order": 2}],
-                  default_interpol_props=["k"])
+                  default_interpol_props=["k"]).discretize()
 
 def test_mesh_type():
     """
@@ -47,14 +49,14 @@ def test_mesh_type():
     mesh = create_mesh(nelx=4, nely=3, nelz=None)
     assert mesh["type"] == "uniform" and mesh["regular"]
     assert mesh["element_type"] == "quadrilateral"
-    solver = HeatEquation(mesh=mesh, bc=heatplate_2d)
+    solver = HeatEquation(mesh=mesh, bc=heatplate_2d).discretize()
     assert solver.mesh is mesh and solver.nel == 12
     with pytest.raises(NotImplementedError):
         create_mesh(nelx=4, nely=3, nelz=None, mesh_type="graded")
     for changes in [{"type": "graded"},
                     {"type": "unstructured", "regular": False}]:
         with pytest.raises(NotImplementedError):
-            HeatEquation(mesh={**mesh, **changes}, bc=heatplate_2d)
+            HeatEquation(mesh={**mesh, **changes}, bc=heatplate_2d).discretize()
 
 def test_bc_terms():
     """
@@ -65,7 +67,7 @@ def test_bc_terms():
         u, f, fixed, free, _ = heatplate_2d(nelx=nelx, nely=nely, ndof=ndof)
         return {"u": u, "f": f, "fixed": fixed,
                 "robin": {"dofs": [0, 1], "h": 1., "u_ext": 2.}}
-    solver = HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None), bc=bc)
+    solver = HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None), bc=bc).discretize()
     names = {cat: [t["name"] for t in terms] for cat, terms in solver.terms.items()}
     assert names == {"core": ["conduction"],
                      "source": ["nodal_loads"],
@@ -82,7 +84,7 @@ def test_pipeline_stages():
     """
     solver = HeatEquation(mesh=create_mesh(nelx=5, nely=4, nelz=None),
                           bc=heatplate_2d, sources_kw={"volumetric": 0.2},
-                          material_kw={"heat conductivity": 1.})
+                          material_kw={"heat conductivity": 1.}).discretize()
     state, parameters = solve(solver, np.full((solver.nel, 1), 0.7))
     evaluated = solver.collect_terms(parameters=parameters)
     system = solver.assemble_system(evaluated=evaluated,
@@ -98,12 +100,12 @@ class CubicHeat(FEMSolver):
 
         -div(k grad(T)) + c T^3 = h .
     """
-    _create_edofMats = HeatEquation._create_edofMats
+    _create_edofMat = HeatEquation._create_edofMat
     _numbering_options = HeatEquation._numbering_options
 
     def __init__(self, mesh, bc, c=1., assembly_mode="full", **kwargs):
         self.fieldname = "T"
-        # no periodic boundary conditions (used by HeatEquation._create_edofMats)
+        # no periodic boundary conditions (used by HeatEquation._create_edofMat)
         self.pbc = (False, False)
         terms = {"core": [conduction_operator(field="T", k=np.eye(2)),
                           {"name": "cubic",
@@ -171,7 +173,7 @@ def test_nonlinear_residual(assembly_mode, lin_solver):
     mesh = create_mesh(nelx=6, nely=5, nelz=None)
     xPhys = np.random.default_rng(0).uniform(0.2, 1., (30, 1))
     solver = CubicHeat(mesh=mesh, bc=heatplate_load,
-                       assembly_mode=assembly_mode)
+                       assembly_mode=assembly_mode).discretize()
     assert solver.nonlinear
     newton, parameters = solve_nl(solver, xPhys, {"max_iter": 40},
                                   lin_solver=lin_solver)
@@ -187,15 +189,15 @@ def test_nonlinear_residual(assembly_mode, lin_solver):
                       {"max_iter": 100, "newton_after_iter": 10**6,
                        "relax": 0.3}]:
         solver = CubicHeat(mesh=mesh, bc=heatplate_load,
-                           assembly_mode=assembly_mode)
+                           assembly_mode=assembly_mode).discretize()
         other, _ = solve_nl(solver, xPhys, nonlinear, lin_solver=lin_solver)
         assert_allclose(other["T"], newton["T"], atol=1e-10)
     # linear limit
     linear, _ = solve_nl(CubicHeat(mesh=mesh, bc=heatplate_load, c=0.,
-                                   assembly_mode=assembly_mode),
+                                   assembly_mode=assembly_mode).discretize(),
                          xPhys, lin_solver=lin_solver)
     reference, _ = solve(HeatEquation(mesh=mesh, bc=heatplate_load,
-                                      assembly_mode=assembly_mode),
+                                      assembly_mode=assembly_mode).discretize(),
                          xPhys, lin_solver=lin_solver)
     assert_allclose(linear["T"], reference["T"], atol=1e-10)
 
@@ -206,7 +208,7 @@ def test_nonlinear_gradient():
     reaction).
     """
     mesh = create_mesh(nelx=5, nely=4, nelz=None)
-    solver = CubicHeat(mesh=mesh, bc=heatplate_load)
+    solver = CubicHeat(mesh=mesh, bc=heatplate_load).discretize()
     rng = np.random.default_rng(1)
     xPhys = rng.uniform(0.3, 1., (solver.nel, 1))
     l = rng.uniform(-1., 1., (solver.ndof, 1))
@@ -230,28 +232,48 @@ def test_nonlinear_gradient():
         dL_fd[i] = (objective(xp) - objective(xm)) / (2*h)
     assert_allclose(dL, dL_fd, rtol=1e-5, atol=1e-8)
 
-def test_compare_indexing():
+def test_communicate():
     """
-    Solvers on the same mesh with identical edofMats share the arrays;
-    different meshes or different edofMats (periodic boundary conditions)
-    are left untouched.
+    Declared solvers are compared before discretization: identical
+    discretizations on the same mesh are built once and shared by the later
+    solvers. Other meshes, periodic boundary conditions or vector fields
+    (other ncomp) are built by each solver. The discretized solvers give the
+    same results as standalone ones.
     """
     mesh = create_mesh(nelx=4, nely=3, nelz=None)
     first = HeatEquation(mesh=mesh, bc=heatplate_2d)
     second = HeatEquation(mesh=mesh, bc=heatplate_2d)
-    assert second.edofMats["T"] is not first.edofMats["T"]
-    second._compare_indexing(first)
+    other_mesh = HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None),
+                              bc=heatplate_2d)
+    periodic = HeatEquation(mesh=mesh, bc=heatplate_2d, pbc=(True, False))
+    elastic = LinearElasticity(mesh=mesh, bc=mbb_2d)
+    solvers = [first, second, other_mesh, periodic, elastic]
+    shared = communicate(solvers)
+    assert shared == [{}, {"T": (first, "T")}, {}, {}, {}]
+    for solver, s in zip(solvers, shared):
+        solver.discretize(shared=s)
     assert second.edofMats["T"] is first.edofMats["T"]
     assert second.edofMat is first.edofMat
-    # other mesh object
-    third = HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None),
-                         bc=heatplate_2d)
-    third._compare_indexing(first)
-    assert third.edofMats["T"] is not first.edofMats["T"]
-    # periodic boundary conditions change the edofMat
-    periodic = HeatEquation(mesh=mesh, bc=heatplate_2d, pbc=(True, False))
-    periodic._compare_indexing(first)
-    assert periodic.edofMats["T"] is not first.edofMats["T"]
+    for solver in (other_mesh, periodic):
+        assert solver.edofMats["T"] is not first.edofMats["T"]
+    assert_allclose(second.edofMat,
+                    HeatEquation(mesh=mesh,
+                                 bc=heatplate_2d).discretize().edofMat)
+
+def test_not_discretized():
+    """
+    Before discretize the declaration is available, missing attributes point
+    to the missing discretize call.
+    """
+    solver = HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None),
+                          bc=heatplate_2d)
+    assert solver.discretizations["T"]["ncomp"] == 1
+    with pytest.raises(AttributeError, match="discretize"):
+        solver.edofMat
+    assert solver.discretize() is solver
+    with pytest.raises(AttributeError) as error:
+        solver.does_not_exist
+    assert "discretize" not in str(error.value)
 
 def test_compare_discretizations():
     """
@@ -293,4 +315,4 @@ def test_uniform_side_lengths(l, expected):
     assert mesh["l"].dtype == float
     assert_allclose(mesh["l"], expected)
     assert_allclose(mesh["cellVolume"], 12*np.prod(expected))
-    assert HeatEquation(mesh=mesh, bc=heatplate_2d).l is mesh["l"]
+    assert HeatEquation(mesh=mesh, bc=heatplate_2d).discretize().l is mesh["l"]

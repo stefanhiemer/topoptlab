@@ -114,7 +114,7 @@ class HeatEquation(FEMSolver):
         if mesh["element_type"] not in ["quadrilateral", "hexahedron"]:
             raise NotImplementedError("No element for element_type="
                                       f"{mesh['element_type']!r}.")
-        # _create_edofMats builds the edofMat for irregular meshes too, but
+        # _create_edofMat builds the edofMat for irregular meshes too, but
         # boundary conditions and terms (element size l) are still restricted
         # to the uniform grid
         if mesh["type"] != "uniform":
@@ -167,15 +167,15 @@ class HeatEquation(FEMSolver):
                          logger=logger)
         return
 
-    def _create_edofMats(self) -> dict:
+    def _create_edofMat(self,
+                        field: dict) -> np.ndarray:
         """
-        edofMat of the field of this solver (Lagrange, order 1, C0 on
+        edofMat of a field of this solver (Lagrange, order 1, C0 on
         quadrilaterals / hexahedra). Regular meshes use the create_edofMat
         routines of the elements plus periodic boundary conditions by
         re-labelling, irregular meshes the node numbers of the mesh. See
-        FEMSolver._create_edofMats.
+        FEMSolver._create_edofMat.
         """
-        field = self.fields[0]
         if (field["family"], field["order"], field["continuity"]) != \
            ("lagrange", 1, "C0"):
             raise NotImplementedError("Only Lagrange elements of order 1 "
@@ -187,7 +187,7 @@ class HeatEquation(FEMSolver):
             edofMat = create_edofMat(nelx=self.nelx,
                                      nely=self.nely,
                                      nelz=self.nelz,
-                                     nnode_dof=1)[0]
+                                     nnode_dof=field["ncomp"])[0]
             # periodic boundary conditions by re-labelling
             if any(self.pbc):
                 apply_pbc = {2: apply_pbc2d,
@@ -197,15 +197,15 @@ class HeatEquation(FEMSolver):
                                     nelx=self.nelx,
                                     nely=self.nely,
                                     nelz=self.nelz,
-                                    nnode_dof=1)
+                                    nnode_dof=field["ncomp"])
         else:
             if any(self.pbc):
                 raise NotImplementedError("Periodic boundary conditions on "
                                           "irregular meshes need their own "
                                           "routine.")
             edofMat = create_edofMat_from_nodes(nodes=self.mesh["elnodes"],
-                                                nnode_dof=1)
-        return {self.fieldname: edofMat}
+                                                nnode_dof=field["ncomp"])
+        return edofMat
 
     def _numbering_options(self) -> dict:
         """

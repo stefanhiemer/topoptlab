@@ -15,8 +15,7 @@ import numpy as np
 # logging related stuff
 from topoptlab.log_utils import BaseLogger
 # 
-from topoptlab.problem_solver import ProblemSolver
-from topoptlab.fem_solvers.fem_solver import FEMSolver
+from topoptlab.problem_solver import ProblemSolver, communicate
 from topoptlab.linear_solvers import res_norm
 from topoptlab.block_assembly import (assemble_global_block_system,
                                       solve_global_block_system,
@@ -42,7 +41,10 @@ def initialize_problems(problems: list[Callable | list[Callable]],
                         ) -> list[ProblemSolver | list[ProblemSolver]]:
     """
     Instantiate each problem group's solver class(es) into ``ProblemSolver``
-    instances, in place.
+    instances, in place, and discretize them. All solvers are declared
+    first, then their discretizations are compared (see
+    topoptlab.problem_solver.communicate) so identical ones (e. g. edofMats)
+    are built only once, then they are discretized in order.
 
     Each entry of ``problems`` is either a single (uninitialized) solver
     class or a list of solver classes forming a coupled group. Every group
@@ -82,11 +84,7 @@ def initialize_problems(problems: list[Callable | list[Callable]],
         raise ValueError("Each problem needs a boundary condition. ",
                          "len(bcs) != len(problems): ", 
                          len(bcs), len(problems))
-    # FEM solvers created so far. Identical edofMats of later solvers are
-    # replaced by references to the ones of earlier solvers (see
-    # FEMSolver._compare_indexing). TODO: pass the earlier solvers to the
-    # constructor to not build the redundant edofMats in the first place.
-    fem_solvers = []
+    # 1. declare all solvers (no arrays)
     for i,problem in enumerate(problems):
         #
         if isinstance(problem, list) and all([callable(item) for item in problem]):
@@ -113,13 +111,14 @@ def initialize_problems(problems: list[Callable | list[Callable]],
             raise TypeError("After initialization problems should be a list of ProblemSolvers or ",
                             f"a list-of-lists of ProblemSolvers. type at index {i}: ",
                             type(problems[i]))
-        #
-        for solver in (problems[i] if isinstance(problems[i], list) \
-                       else [problems[i]]):
-            if isinstance(solver, FEMSolver):
-                for other in fem_solvers:
-                    solver._compare_indexing(other)
-                fem_solvers.append(solver)
+    # 2. compare the declared discretizations of all solvers, 3. discretize
+    # in the same order, identical discretizations (e. g. edofMats) are built
+    # once and taken over by the later solvers
+    solvers = [solver for problem in problems \
+               for solver in (problem if isinstance(problem, list) \
+                              else [problem])]
+    for solver, shared in zip(solvers, communicate(solvers)):
+        solver.discretize(shared=shared)
     return problems
 
 def solver_loop(problems: list,

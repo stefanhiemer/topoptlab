@@ -58,7 +58,7 @@ def test_gradient(material_kw, sources_kw):
     nelx, nely = 6, 5
     solver = HeatEquation(mesh=create_mesh(nelx=nelx, nely=nely, nelz=None), bc=twoloads_2d,
                           material_kw=material_kw,
-                          sources_kw=sources_kw)
+                          sources_kw=sources_kw).discretize()
     rng = np.random.default_rng(0)
     xPhys = rng.uniform(0.2, 1., (nelx*nely, 1))
     l = rng.uniform(-1., 1., (solver.ndof, 1))
@@ -106,7 +106,7 @@ def test_gradient_uniform():
     solver = HeatEquation(mesh=create_mesh(nelx=nelx, nely=nely, nelz=None),
                           bc=noloads_2d,
                           material_kw={"heat conductivity tensor": k},
-                          sources_kw={"gradient_uniform": grad})
+                          sources_kw={"gradient_uniform": grad}).discretize()
     xPhys = np.random.default_rng(0).uniform(0.2, 1., (nelx*nely, 1))
     props, props_dx = evaluate_properties(property_specs=solver.property_specs,
                                           xPhys=xPhys,
@@ -140,7 +140,7 @@ def test_lower_assembly(ndim, bc):
     for mode, lin_solver in [("full", "scipy-direct"),
                              ("lower", "cvxopt-cholmod")]:
         solver = HeatEquation(mesh=create_mesh(nelx=nelx, nely=nely, nelz=nelz),
-                              bc=bc, assembly_mode=mode)
+                              bc=bc, assembly_mode=mode).discretize()
         state, _ = solve(solver, xPhys, lin_solver=lin_solver)
         fields.append(state["T"])
     assert_allclose(fields[0], fields[1], rtol=1e-8)
@@ -178,17 +178,17 @@ def test_material_properties():
                    "heat capacity": 4.}
     solver = HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None), bc=heatplate_2d,
                           material_kw=material_kw,
-                          sources_kw={"volumetric": 0.5})
+                          sources_kw={"volumetric": 0.5}).discretize()
     assert solver.terms["source"][0]["kw"]["h"] == 0.5
     assert not hasattr(solver, "rho")
     for flag in ["transient", "convection"]:
         with pytest.raises(NotImplementedError):
             HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None), bc=heatplate_2d,
-                         material_kw=material_kw, **{flag: True})
+                         material_kw=material_kw, **{flag: True}).discretize()
     # missing property of an active term
     with pytest.raises(ValueError):
         HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None), bc=heatplate_2d,
-                     material_kw={"heat conductivity": 2.}, transient=True)
+                     material_kw={"heat conductivity": 2.}, transient=True).discretize()
 
 @pytest.mark.parametrize("ndim, bc, assembly_mode, lin_solver",
                          [(2, twoloads_2d, "full", "scipy-direct"),
@@ -205,7 +205,7 @@ def test_reactions_balance(ndim, bc, assembly_mode, lin_solver):
     solver = HeatEquation(mesh=mesh, bc=bc,
                           material_kw={"heat conductivity": 2.},
                           sources_kw={"volumetric": 0.3},
-                          assembly_mode=assembly_mode)
+                          assembly_mode=assembly_mode).discretize()
     xPhys = np.random.default_rng(0).uniform(0.2, 1., (solver.nel, 1))
     props, props_dx = evaluate_properties(property_specs=solver.property_specs,
                                           xPhys=xPhys,
@@ -234,7 +234,7 @@ def test_reactions_reference():
                 "robin": {"dofs": np.arange(0, ndof, 4), "h": 0.5,
                           "u_ext": 2.}}
     solver = HeatEquation(mesh=create_mesh(nelx=6, nely=4, nelz=None),
-                          bc=mixed)
+                          bc=mixed).discretize()
     xPhys = np.random.default_rng(1).uniform(0.2, 1., (solver.nel, 1))
     state, _ = solve(solver, xPhys)
     #
@@ -253,7 +253,7 @@ def test_reactions_reference():
 
 def test_reactions_off():
     solver = HeatEquation(mesh=create_mesh(nelx=4, nely=3, nelz=None),
-                          bc=heatplate_2d, calculate_reactions=False)
+                          bc=heatplate_2d, calculate_reactions=False).discretize()
     state, _ = solve(solver, np.full((solver.nel, 1), 0.5))
     assert "T_react" not in state
     assert solver.output_keys == ("T",)
@@ -297,13 +297,13 @@ def test_homogenization():
     # homogeneous anisotropic cell
     solver = HeatEquation(mesh=mesh, bc=singlenode, pbc=True,
                           material_kw={"heat conductivity tensor": k},
-                          sources_kw=sources_kw)
+                          sources_kw=sources_kw).discretize()
     assert solver.ndof == solver.nel
     _, _, CH = _homogenize(solver, np.ones((solver.nel, 1)), np.eye(2))
     assert_allclose(CH, k, atol=1e-12)
     # laminate with layers normal to x
     solver = HeatEquation(mesh=mesh, bc=singlenode, pbc=True,
-                          sources_kw=sources_kw)
+                          sources_kw=sources_kw).discretize()
     elx = np.repeat(np.arange(nelx), nely)
     xPhys = np.where(elx % 2 == 0, 1., 0.5)[:, None]
     _, _, CH = _homogenize(solver, xPhys, np.eye(2))

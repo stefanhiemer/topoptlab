@@ -6,8 +6,7 @@ import numpy as np
 
 from topoptlab.problem_solver import ProblemSolver
 from topoptlab.fem import create_matrixinds
-from topoptlab.fem_solvers.discretization import (compare_discretizations,
-                                                  create_dof_layout,
+from topoptlab.fem_solvers.discretization import (create_dof_layout,
                                                   join_fields,
                                                   split_fields,
                                                   create_assembly_structure,
@@ -28,10 +27,14 @@ class FEMSolver(ProblemSolver):
     Generic finite element solver for one or several fields solved together
     (monolithically). The problem is split into chunks:
 
-    Set up once:
+    The constructor only declares the problem (fields, terms and their
+    discretizations in ``discretizations``), no arrays are built. Everything
+    else is set up once by ``discretize`` (see ProblemSolver), so the
+    minimal setup is ``Solver(...).discretize()``:
 
     - discretization (``setup_discretization``): edofMat per field created
-      by the solver (``_create_edofMats``), DOF layout of all fields,
+      by the solver (``_create_edofMat``) or taken over from another solver
+      with the identical discretization, DOF layout of all fields,
       matrix indices per block and assembly structure (see
       topoptlab.fem_solvers.discretization);
     - boundary conditions (``setup_bc``): static constraint structure
@@ -108,7 +111,7 @@ class FEMSolver(ProblemSolver):
         1), "family" (default "lagrange") and "continuity" ("C0" or "DG",
         default "C0"). The cell type comes from the mesh
         (``mesh["element_type"]``). Which combinations are available is
-        decided by ``_create_edofMats`` of each solver. The first field is
+        decided by ``_create_edofMat`` of each solver. The first field is
         the main field of the solver (``fieldname``).
     assembly_mode : str
         "full" or "lower" (exploits symmetry of the whole system matrix).
@@ -170,7 +173,7 @@ class FEMSolver(ProblemSolver):
                                           "Coupling terms to fields of "
                                           "other solvers not yet supported.")
         # discretization of each field, used to find redundant indexing
-        # between solvers (see discretization.compare_discretizations)
+        # between solvers (see topoptlab.problem_solver.communicate)
         self.discretizations = {field["name"]: {
                                     "discretization": "fem",
                                     "mesh": self.mesh,
@@ -181,23 +184,51 @@ class FEMSolver(ProblemSolver):
                                     "numbering": self._numbering_options(),
                                     "ncomp": field["ncomp"]} \
                                 for field in self.fields}
-        # calculate everything that can be setup in the beginning and does not change
-        self.setup_discretization()
-        self.setup_bc(bc=bc)
-        self.setup_terms(interpol_kw=interpol_kw)
-        self.log_operators(logger=logger)
+        # needed by discretize
+        self._bc = bc
+        self._interpol_kw = interpol_kw
+        self._logger = logger
+        self._discretized = False
+        return
+
+    def discretize(self,
+                   shared: dict = {}) -> "FEMSolver":
+        """
+        Set up everything that depends on the discretization and does not
+        change afterwards: indexing, DOF layout and assembly structure,
+        boundary conditions and terms.
+
+        Parameters
+        ----------
+        shared : dict
+            ``{fieldname: (provider, provider_fieldname)}`` for fields whose
+            edofMat is taken over from another (already discretized) solver
+            or an earlier field of this solver (see
+            topoptlab.problem_solver.communicate). All other edofMats are
+            built by ``_create_edofMat``.
+
+        Returns
+        -------
+        self : FEMSolver
+            the solver itself.
+        """
+        self.setup_discretization(shared=shared)
+        self.setup_bc(bc=self._bc)
+        self.setup_terms(interpol_kw=self._interpol_kw)
+        self.log_operators(logger=self._logger)
         # one tangent per load case would be needed
         self.nonlinear = any("state" in term["computed"] \
                              for _, _, term in self._iter_terms())
         if self.nonlinear and self.n_rhs != 1:
             raise NotImplementedError("Nonlinear terms only for a single load "
                                       "case.")
-        # 
+        #
         self._evaluated = {}
         self._terms = {}
         self._fact = None
         self._precond = None
-        return
+        self._discretized = True
+        return self
 
     # setup routines
     def _iter_terms(self,
@@ -229,20 +260,27 @@ class FEMSolver(ProblemSolver):
                     yield category, i, term
         return
 
-    def _create_edofMats(self) -> dict:
+    def _create_edofMat(self,
+                        field: dict) -> np.ndarray:
         """
-        Create the element degree of freedom matrices of the fields of this
-        solver (one separate array per field, field-local numbering). Depends
-        on the mesh (regular or not, cell type) and the field description
-        (family, order, continuity, ncomp), so it is implemented by each
-        solver. For regular meshes the create_edofMat routines of the
-        elements are used, for irregular meshes
-        topoptlab.fem.create_edofMat_from_nodes.
+        Create the element degree of freedom matrix of one field of this
+        solver (field-local numbering). Depends on the mesh (regular or not,
+        cell type), the field description (family, order, continuity, ncomp)
+        and the numbering options (``_numbering_options``), so it is
+        implemented by each solver. It must not depend on anything else, as
+        fields with identical ``discretizations`` share the result. For
+        regular meshes the create_edofMat routines of the elements are used,
+        for irregular meshes topoptlab.fem.create_edofMat_from_nodes.
+
+        Parameters
+        ----------
+        field : dict
+            canonical field description (entry of ``self.fields``).
 
         Returns
         -------
-        edofMats : dict
-            ``{fieldname: np.ndarray of shape (nel,n_edof)}``.
+        edofMat : np.ndarray of shape (nel,n_edof)
+            element degree of freedom matrix of the field.
         """
         raise NotImplementedError
 
@@ -250,7 +288,7 @@ class FEMSolver(ProblemSolver):
         """
         Solver specific options that change the numbering of the degrees of
         freedom (e. g. periodic boundary conditions by re-labelling). Part
-        of ``self.discretizations``, so every option ``_create_edofMats``
+        of ``self.discretizations``, so every option ``_create_edofMat``
         reads must be returned here. Only options that deviate from the
         default numbering, so solvers without the option compare equal.
 
@@ -261,43 +299,21 @@ class FEMSolver(ProblemSolver):
         """
         return {}
 
-    def _compare_indexing(self,
-                          other: "FEMSolver") -> None:
-        """
-        Compare the indexing of this solver with that of another solver.
-        Edofmats of fields with identical discretizations (see
-        topoptlab.fem_solvers.discretization.compare_discretizations) are
-        replaced by a reference to the array of the other solver to save
-        memory. Shared arrays must never be modified in place.
-
-        Parameters
-        ----------
-        other : FEMSolver
-            solver whose indexing was created before.
-
-        Returns
-        -------
-        None
-        """
-        for name in self.fieldnames:
-            for oname in other.fieldnames:
-                if compare_discretizations(self.discretizations[name],
-                                           other.discretizations[oname]) \
-                   == "identical":
-                    self.edofMats[name] = other.edofMats[oname]
-                    break
-        if np.array_equal(self.edofMat, other.edofMat):
-            self.edofMat = other.edofMat
-        return
-
-    def setup_discretization(self) -> None:
+    def setup_discretization(self,
+                             shared: dict = {}) -> None:
         """
         Create the discretization for the mesh in ``self.mesh``: mesh size
         quantities (number of elements, on regular meshes also the element
-        side lengths), edofMats of the fields (``_create_edofMats``), DOF
+        side lengths), edofMats of the fields (``_create_edofMat`` or taken
+        over from the providers in ``shared``), DOF
         layout of all fields, matrix indices of the blocks of the system
         matrix occurring in the matrix terms and assembly structure (see
         topoptlab.fem_solvers.discretization).
+
+        Parameters
+        ----------
+        shared : dict
+            ``{fieldname: (provider, provider_fieldname)}``, see discretize.
 
         Returns
         -------
@@ -314,7 +330,15 @@ class FEMSolver(ProblemSolver):
             # elements. Irregular meshes need the node coordinates of each
             # element instead.
             self.l = self.mesh["l"]
-        self.edofMats = self._create_edofMats()
+        # edofMats per field, built or taken over (shared arrays must never
+        # be modified in place). The provider may be this solver itself.
+        self.edofMats = {}
+        for field in self.fields:
+            if field["name"] in shared:
+                provider, provider_name = shared[field["name"]]
+                self.edofMats[field["name"]] = provider.edofMats[provider_name]
+            else:
+                self.edofMats[field["name"]] = self._create_edofMat(field=field)
         self.layout = create_dof_layout(self.edofMats)
         self.ndof = self.layout["ndof"]
         self.field_ndof = self.layout["field_ndof"]

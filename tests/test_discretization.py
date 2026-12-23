@@ -29,37 +29,37 @@ def test_edofMat_from_nodes(ndim, nnode_dof):
 @pytest.mark.parametrize('solver, nnode_dof', [(HeatEquation, lambda ndim: 1),
                                                (LinearElasticity, lambda ndim: ndim)])
 @pytest.mark.parametrize('ndim', [2, 3])
-def test_create_edofMats_irregular(solver, nnode_dof, ndim):
+def test_create_edofMat_irregular(solver, nnode_dof, ndim):
     """
-    The irregular branch of _create_edofMats (node numbers of the mesh)
+    The irregular branch of _create_edofMat (node numbers of the mesh)
     gives the edofMat of the regular branch for a regular grid given as
     node numbers.
     """
     create_edofMat, kw = GRIDS[ndim]
     nodes = create_edofMat(nnode_dof=1, **kw)[0]
-    field = {"family": "lagrange", "order": 1, "continuity": "C0"}
-    common = {"fields": [field], "fieldname": "u", "ndim": ndim,
-              "pbc": (False,)*ndim}
+    field = {"name": "u", "family": "lagrange", "order": 1,
+             "continuity": "C0", "ncomp": nnode_dof(ndim)}
+    common = {"ndim": ndim, "pbc": (False,)*ndim}
     regular = SimpleNamespace(regular=True, **kw, **common)
     irregular = SimpleNamespace(regular=False, mesh={"elnodes": nodes},
                                 **common)
-    assert_array_equal(solver._create_edofMats(irregular)["u"],
-                       solver._create_edofMats(regular)["u"])
-    assert solver._create_edofMats(regular)["u"].shape[1] == \
+    assert_array_equal(solver._create_edofMat(irregular, field=field),
+                       solver._create_edofMat(regular, field=field))
+    assert solver._create_edofMat(regular, field=field).shape[1] == \
            nodes.shape[1]*nnode_dof(ndim)
     with pytest.raises(NotImplementedError):
-        solver._create_edofMats(SimpleNamespace(**{**vars(regular),
-                                                   "fields": [{**field,
-                                                               "order": 2}]}))
+        solver._create_edofMat(regular, field={**field, "order": 2})
 
-def test_create_edofMats_irregular_pbc():
+def test_create_edofMat_irregular_pbc():
     """
     Periodic boundary conditions by re-labelling only on regular meshes.
     """
     nodes = create_edofMat2d(nnode_dof=1, nelx=2, nely=2)[0]
     irregular = SimpleNamespace(regular=False, mesh={"elnodes": nodes},
-                                fields=[{"family": "lagrange", "order": 1,
-                                         "continuity": "C0"}],
-                                fieldname="T", ndim=2, pbc=(True, False))
+                                ndim=2, pbc=(True, False))
     with pytest.raises(NotImplementedError):
-        HeatEquation._create_edofMats(irregular)
+        HeatEquation._create_edofMat(irregular,
+                                     field={"name": "T",
+                                            "family": "lagrange",
+                                            "order": 1, "continuity": "C0",
+                                            "ncomp": 1})

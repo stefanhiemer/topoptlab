@@ -4,7 +4,7 @@ Discretization chunks of the FEM solvers as dictionaries plus functions
 (like the mesh dict of topoptlab.topology_opt.mesh.create_mesh):
 
 - indexing: field-local element degree of freedom matrices, created by
-  each solver (``FEMSolver._create_edofMats``, generic helper
+  each solver (``FEMSolver._create_edofMat``, generic helper
   topoptlab.fem.create_edofMat_from_nodes), and matrix indices per block;
 - DOF layout: global numbering of the degrees of freedom of all fields of a
   solver, blocked by field (``create_dof_layout``, ``join_fields``,
@@ -17,50 +17,6 @@ from scipy.sparse import coo_array, csc_array
 
 from topoptlab.fem import assemble_matrix
 
-
-def compare_discretizations(a: dict,
-                            b: dict) -> str:
-    """
-    Compare the discretizations of two fields (see
-    ``FEMSolver.discretizations``) to find redundant indexing:
-
-        {"discretization": "fem",       # method (later fdm, fvm, spectral, ...)
-         "mesh": dict,                  # mesh, compared by identity
-         "domain": None,                # elements of the field, None = all
-         "element": (family, order, continuity),
-         "numbering": dict,             # options changing the numbering
-                                        # (e. g. {"pbc": (True, False)}), only
-                                        # non-default ones
-         "ncomp": int}
-
-    Everything the edofMat builder of a solver reads must be part of this
-    dict, otherwise fields with different edofMats are considered equal.
-
-    Parameters
-    ----------
-    a : dict
-        discretization of the first field.
-    b : dict
-        discretization of the second field.
-
-    Returns
-    -------
-    shared : str
-        "identical" if the edofMats are identical, "nodes" if only the
-        number of components differs (same scalar space, e. g. same node
-        numbering), "none" otherwise.
-    """
-    if a["discretization"] != b["discretization"] or \
-       a["mesh"] is not b["mesh"]:
-        return "none"
-    if a["discretization"] != "fem":
-        raise NotImplementedError(f"discretization {a['discretization']!r} "
-                                  "not yet supported.")
-    if any(a[key] != b[key] for key in ("domain", "element", "numbering")):
-        return "none"
-    if a["ncomp"] != b["ncomp"]:
-        return "nodes"
-    return "identical"
 
 def create_dof_layout(edofMats: dict) -> dict:
     """
@@ -104,7 +60,8 @@ def create_dof_layout(edofMats: dict) -> dict:
         # slice of field in element dofs
         el_slices[fieldname] = slice(eoffset, eoffset + edofMat.shape[1])
         #
-        combined.append(edofMat + offset)
+        # no copy for the first field, so a shared edofMat stays shared
+        combined.append(edofMat + offset if offset else edofMat)
         #
         offset += ndof
         eoffset += edofMat.shape[1]
@@ -114,7 +71,8 @@ def create_dof_layout(edofMats: dict) -> dict:
             "field_ndof": field_ndof,
             "globdofs_slices": globdofs_slices,
             "el_slices": el_slices,
-            "edofMat": np.hstack(combined)}
+            "edofMat": combined[0] if len(combined) == 1 else \
+                       np.hstack(combined)}
 
 def join_fields(layout: dict,
                 fields: dict) -> np.ndarray:
